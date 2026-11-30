@@ -17,7 +17,7 @@ behaviorBoard:
       outputs:
         DO1: { discriminatorType: CalibratedPulse, artefact: calibration/RewardValve-Left.json }   # left reward valve
         DO2: { discriminatorType: CalibratedPulse, artefact: calibration/RewardValve-Right.json }   # right reward valve
-        DO3: { discriminatorType: FixedPulse, pulseWidthMs: 10000 }   # ZapitTrigger line: held until the workflow clears it, at most this long
+        DO3: { discriminatorType: TaskPulse }   # ZapitTrigger line: its width the task's, written at Go
     # What each line drives (lab rig model): one RewardValve per spout, named left and right, and the ZapitTrigger.
     wiring:
       DIPort0: { device: Photodiode }
