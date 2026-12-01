@@ -133,10 +133,6 @@ speakerArray:
       channel: 2
       filter: calibration/speaker-centre.json
 
-zapit:
-  host: 127.0.0.1
-  port: 1488
-  hardwareTriggered: true
 
 # Default absolute stage position at session start (steps)
 lickSpoutDefaultPosition:   # mean of the two-spout mice on this rig

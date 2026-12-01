@@ -132,11 +132,6 @@ speakerArray:
       channel: 2
       filter: calibration/speaker-centre.json
 
-# Zapit is not hardware triggered: the trigger is the board's ZapitTrigger line in wiring.
-zapit:
-  host: 127.0.0.1
-  port: 1488
-  hardwareTriggered: false   # the trigger is the board's ZapitTrigger line in wiring
 
 # Default absolute stage position at session start (steps)
 lickSpoutDefaultPosition:
