@@ -12,6 +12,7 @@ from pathlib import Path
 import numpy as np
 
 SEGMENT = 8192
+BURST_SECONDS = 2  # MicrophoneBurst's length in src\dome.bonsai (PT2S)
 ULTRASOUND = (24000, 40000)  # Hz: above anything a 48 kHz capture can hold
 
 

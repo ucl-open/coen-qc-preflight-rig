@@ -62,21 +62,32 @@ def burst_path(raw: Path, device: str) -> Path:
     return Path(raw).with_name(f"{Path(raw).stem}-{device}.wav")
 
 
-def _microphone(device: Planned, measures: dict, limits: dict, burst: Path | None) -> str:
+def _microphone(device: Planned, measures: dict, limits: dict, raw: Path | None) -> str:
     """In order: its buffers arrived (a mic that cannot open, in use or at the wrong rate, stops the run at Start in
-    the lib's Microphone piece, naming it, so never reaches here), the burst is what rig.yml asks for, not silent, and
-    holds the mic's own noise above 24 kHz, which a capture through Windows' 48 kHz shared path cannot (2 Dec 2026)."""
+    the lib's Microphone piece, naming it, so never reaches here), the burst is this run's, full length, 1 channel and
+    16 bit, not silent, and holds the mic's own noise above 24 kHz. The WAV header's rate is rig.yml's (MicrophoneBurst
+    maps it), so a capture through Windows' 48 kHz shared path (2 Dec 2026) is caught by the ultrasound alone."""
     settings = device.settings
     buffers, seconds = _number(measures, "buffers"), _number(measures, "seconds")
     need = limits["minBufferFraction"] * 1000 / settings.buffer_length_ms
     rate = buffers / seconds if buffers and seconds else 0.0
     if rate < need:
         return f"{rate:.1f} buffers/s, {need:.1f} needed"
+    burst = burst_path(raw, device.name) if raw else None
     if burst is None or not burst.is_file():
         return "no burst recorded beside the raw rows"
+    # The raw rows close at the run's end, after the burst; a burst older than a run can last is a stale one left
+    # by an earlier run (MicrophoneBurst overwrites it only when buffers come).
+    age = (Path(raw).stat().st_mtime - burst.stat().st_mtime) / 60
+    if age > limits["maxBurstAgeMinutes"]:
+        return f"burst is from an earlier run: {age:.0f} min older than the raw rows, {limits['maxBurstAgeMinutes']} at most"
     b = microphone.read(burst)
-    if (b.rate, b.channels, b.bits) != (settings.sample_rate, 1, 16):
-        return f"recorded at {b.rate} Hz, {b.channels} channel, {b.bits} bit; rig.yml asks {settings.sample_rate} Hz, 1 channel, 16 bit"
+    want = limits["minBurstFraction"] * microphone.BURST_SECONDS * settings.sample_rate
+    if b.samples.size < want:
+        return f"burst too short: {b.samples.size / settings.sample_rate:.2f} s, {want / settings.sample_rate:.2f} needed"
+    # From the buffers themselves (AudioWriter writes their channels and depth), so these can differ from rig.yml's.
+    if (b.channels, b.bits) != (1, 16):
+        return f"recorded {b.channels} channel, {b.bits} bit; 1 channel, 16 bit needed"
     level = microphone.level_db(b)
     if level < limits["minLevelDb"]:
         return f"silent: {level:.1f} dB above the 16-bit floor, {limits['minLevelDb']} needed"
@@ -87,8 +98,8 @@ def _microphone(device: Planned, measures: dict, limits: dict, burst: Path | Non
     return ""
 
 
-def device_verdict(device: Planned, measures: dict | None, limits: dict, rig: LabRig, burst: Path | None = None) -> str:
-    """"" when the device passed, else why not, as a sentence fragment. burst: a microphone's recording."""
+def device_verdict(device: Planned, measures: dict | None, limits: dict, rig: LabRig, raw: Path | None = None) -> str:
+    """"" when the device passed, else why not, as a sentence fragment. raw: the raw rows, beside a microphone's burst."""
     if not measures:
         return "did not report"
     if "error" in measures:
@@ -108,7 +119,7 @@ def device_verdict(device: Planned, measures: dict | None, limits: dict, rig: La
     if "minFrameRate" in limits:
         return ""
     if "minBufferFraction" in limits:
-        return _microphone(device, measures, limits, burst)
+        return _microphone(device, measures, limits, raw)
     if "minMessages" in limits:
         n = _number(measures, "messages")
         return "" if n is not None and n >= limits["minMessages"] else f"{n or 0:g} messages, {limits['minMessages']} needed"
@@ -143,7 +154,7 @@ def judge(rig_yml: Path, raw: Path, thresholds: Path, rig_name: str, commit: str
     planned = plan(rig)
     devices = []
     for device in planned:
-        why = device_verdict(device, rows.get(device.name), limits.get(device.kind) or {}, rig, burst_path(raw, device.name))
+        why = device_verdict(device, rows.get(device.name), limits.get(device.kind) or {}, rig, raw)
         devices.append({"device": device.name, "ok": not why, "why": why})
     for extra in sorted(set(rows) - {d.name for d in planned}):
         devices.append({"device": extra, "ok": False, "why": "checked, but rig.yml does not declare it"})

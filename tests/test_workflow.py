@@ -147,7 +147,8 @@ def test_the_microphone_s_first_2_s_from_go_are_written_beside_raw_file():
     assert set(feeds) == {"Source1", "Source2", "Source3"}
     assert "Microphone-UltraMic.Data" in names and names.count("ExperimentGo") == 2
     assert 'it.Remove(it.LastIndexOf(".")) + "-Microphone-UltraMic.wav"' in ET.tostring(group, encoding="unicode").replace("&quot;", '"')
-    assert "<rx:DueTime>PT2S</rx:DueTime>" in wf.text
-    from coen_qc_preflight_rig import judge
+    from coen_qc_preflight_rig import judge, microphone
+
+    assert f"<rx:DueTime>PT{microphone.BURST_SECONDS}S</rx:DueTime>" in wf.text
 
     assert judge.burst_path(Path("C:/c/preflight/raw.csv"), "Microphone-UltraMic").name == "raw-Microphone-UltraMic.wav"
