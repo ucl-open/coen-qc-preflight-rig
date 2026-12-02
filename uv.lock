@@ -41,7 +41,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "open-rigs", git = "https://github.com/Coen-Lab/lib-open-rigs?rev=87fb3cb2e6161d72747eb8a861a0d3a289fda962" },
+    { name = "open-rigs", git = "https://github.com/Coen-Lab/lib-open-rigs?rev=d99c98902f6a49d0c43223fe2484b3fbf6862774" },
     { name = "pyyaml" },
 ]
 
@@ -259,7 +259,7 @@ wheels = [
 [[package]]
 name = "open-rigs"
 version = "0.0.0"
-source = { git = "https://github.com/Coen-Lab/lib-open-rigs?rev=87fb3cb2e6161d72747eb8a861a0d3a289fda962#87fb3cb2e6161d72747eb8a861a0d3a289fda962" }
+source = { git = "https://github.com/Coen-Lab/lib-open-rigs?rev=d99c98902f6a49d0c43223fe2484b3fbf6862774#d99c98902f6a49d0c43223fe2484b3fbf6862774" }
 dependencies = [
     { name = "jsonschema" },
     { name = "pydantic" },
