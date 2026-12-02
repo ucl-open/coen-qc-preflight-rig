@@ -4,7 +4,7 @@ History is in `git log`.
 
 ## Open
 
-- Run both preflights on a rig: neither has run on one since the rig lists (16 Nov 2026), nor headless (a dome run opens the projector full screen).
+- Run the bbox preflight on a rig: it has not run on one since the rig lists (16 Nov 2026). The dome preflight has not run headless (a dome run opens the projector full screen).
 - A dome stop can be held in BonVision's teardown (`ReplaySubject<OpenTK.Matrix4>` Unsubscribe under the draw chain, GREEN-DOME-2, 15 Nov 2026); `EndAfterStop` ends Bonsai 2 s after the stop meanwhile. Wants full stacks of a held stop (`GraceSeconds` 0 in a scratch copy).
 - Other checks a person confirms: a drop seen at each reward valve, the wheel turned and counted.
 - Thresholds set on a rig.
@@ -29,8 +29,6 @@ History is in `git log`.
 ## Audit 2026-11-22 (/audit-rigs, pipeline)
 
 Changed (9826ffa): `check_commit` leaves out `src/Extensions.csproj`, so a package bump keeps a pass standing, as app-rig-control's `preflight.check_commit` (P3Q-M1); CI runs `scripts\check-workflow.ps1` in place of the C# 5 and parse steps (P6S-L1).
-
-Deferred: a manual Checks run of the new step.
 
 Not changed, do not raise again without new information:
 
