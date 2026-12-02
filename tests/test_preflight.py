@@ -5,6 +5,7 @@ from pathlib import Path
 import pydantic
 import pytest
 import yaml
+from open_rigs.components import Microphone
 
 from coen_qc_preflight_rig import judge, plan, rig
 
@@ -197,3 +198,79 @@ def test_check_commit_ignores_a_csproj_bump(tmp_path):
     git("add", ".")
     git("commit", "-qm", "packages")
     assert made and judge.check_commit(tmp_path) == made
+
+
+# The microphone (lib-open-rigs PR #36's Microphone-UltraMic): judged on its own until the lib pin includes it in plan().
+ULTRAMIC = plan.Planned("microphone", "ultraMic",
+                        Microphone(deviceName="Microphone (UltraMic 192K 16 bi", sampleRate=192000, bufferLengthMs=100))
+MIC_LIMITS = yaml.safe_load(THRESHOLDS.read_text(encoding="utf-8"))["microphone"]
+BUFFERS = {"buffers": ("50", ""), "seconds": ("5", "")}  # 10 a second, as bufferLengthMs 100 gives
+
+
+def _mic(burst, measures=BUFFERS):
+    return judge.device_verdict(ULTRAMIC, measures, MIC_LIMITS, None, burst)
+
+
+def _wav(tmp_path, samples, rate=192000):
+    import wave
+
+    import numpy as np
+
+    f = tmp_path / "raw-Microphone-UltraMic.wav"
+    with wave.open(str(f), "wb") as w:
+        w.setnchannels(1), w.setsampwidth(2), w.setframerate(rate)
+        w.writeframes(np.asarray(samples, "<i2").tobytes())
+    return f
+
+
+def test_the_burst_sits_beside_the_raw_rows():
+    assert judge.burst_path(Path("C:/x/preflight/raw.csv"), "Microphone-UltraMic") == Path("C:/x/preflight/raw-Microphone-UltraMic.wav")
+
+
+def test_a_mic_opened_in_exclusive_mode_passes():
+    # GREEN-DOME-1, 2 Dec 2026: 2 s from the middle of a 10 s capture through WASAPI exclusive, room noise only.
+    assert _mic(FIXTURES / "microphone-exclusive.wav") == ""
+
+
+def test_a_mic_through_windows_48_khz_shared_path_fails_for_nothing_above_24_khz():
+    # The same mic and room through Bonsai.Audio AudioCapture: labelled 192 kHz, flat at the 16-bit floor above 24 kHz.
+    why = _mic(FIXTURES / "microphone-openal.wav")
+    assert why.startswith("nothing above 24 kHz: 24-40 kHz "), why
+
+
+def test_synthetic_broadband_noise_passes(tmp_path):
+    import numpy as np
+
+    noise = np.random.default_rng(0).normal(0, 300, 2 * 192000)  # white to 96 kHz, well above the floor
+    assert _mic(_wav(tmp_path, noise)) == ""
+
+
+def test_silence_fails(tmp_path):
+    import numpy as np
+
+    assert _mic(_wav(tmp_path, np.zeros(2 * 192000))).startswith("silent: ")
+
+
+def test_too_few_buffers_fail(tmp_path):
+    assert _mic(FIXTURES / "microphone-exclusive.wav", {"buffers": ("48", ""), "seconds": ("5", "")}) == "9.6 buffers/s, 9.8 needed"
+    assert _mic(FIXTURES / "microphone-exclusive.wav", {"error": ("", "in use")}) == "in use"
+
+
+def test_a_missing_burst_or_the_wrong_rate_fails(tmp_path):
+    import numpy as np
+
+    assert _mic(tmp_path / "none.wav") == "no burst recorded beside the raw rows"
+    noise = np.random.default_rng(0).normal(0, 300, 2 * 48000)
+    assert _mic(_wav(tmp_path, noise, rate=48000)).startswith("recorded at 48000 Hz")
+
+
+def test_the_floor_is_rounding_noise():
+    import numpy as np
+
+    from coen_qc_preflight_rig import microphone
+
+    # Uniform rounding error (variance 1/12) measures at the analytic floor, within a few tenths of a dB.
+    x = np.random.default_rng(1).uniform(-0.5, 0.5, 4 * 192000)
+    b = microphone.Burst(192000, 1, 16, x)
+    assert abs(microphone.band_db(b) - microphone.floor_db()) < 0.3
+    assert abs(microphone.level_db(b)) < 0.1

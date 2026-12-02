@@ -133,3 +133,21 @@ def test_the_dome_s_display_is_a_launch_property():
     (dome,) = [i for i, n in enumerate(inner) if n.get("Path") == "OpenRigs.Devices:DomeHardware.bonsai"]
     (mapping,) = [a for a, b, _ in inner_edges if b == dome]
     assert [p.get("Name") for p in inner[mapping].iter(W + "Property")] == ["DisplayDevice"]
+
+
+def test_the_microphone_s_first_2_s_from_go_are_written_beside_raw_file():
+    # The judge reads <RawFile stem>-Microphone-UltraMic.wav (judge.burst_path); lib-open-rigs PR #36's names.
+    wf = lint.Workflow(ROOT, "dome.bonsai")
+    group = next(e for e in wf.root.iter(W + "Expression") if e.findtext(W + "Name") == "MicrophoneBurst")
+    nodes, edges = lint.nodes_and_edges(group.find(W + "Workflow"))
+    names = [n.findtext(W + "Name") for n in nodes]
+    (writer,) = [i for i, n in enumerate(nodes) if n.find(W + "Combinator") is not None and n.find(W + "Combinator").get(XSI) == "bau:AudioWriter"]
+    assert nodes[writer].findtext(".//{clr-namespace:Bonsai.Audio;assembly=Bonsai.Audio}Overwrite") == "true"
+    feeds = {label: a for a, b, label in edges if b == writer}
+    assert set(feeds) == {"Source1", "Source2", "Source3"}
+    assert "Microphone-UltraMic.Data" in names and names.count("ExperimentGo") == 2
+    assert 'it.Remove(it.LastIndexOf(".")) + "-Microphone-UltraMic.wav"' in ET.tostring(group, encoding="unicode").replace("&quot;", '"')
+    assert "<rx:DueTime>PT2S</rx:DueTime>" in wf.text
+    from coen_qc_preflight_rig import judge
+
+    assert judge.burst_path(Path("C:/c/preflight/raw.csv"), "Microphone-UltraMic").name == "raw-Microphone-UltraMic.wav"

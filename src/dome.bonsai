@@ -7,10 +7,11 @@
                  xmlns:orcl="clr-namespace:OpenRigs.Control;assembly=OpenRigs.Control"
                  xmlns:lv="clr-namespace:OpenRigs.LiveView;assembly=OpenRigs.LiveView"
                  xmlns:aud="clr-namespace:OpenRigs.Audio;assembly=OpenRigs.Audio"
+                 xmlns:bau="clr-namespace:Bonsai.Audio;assembly=Bonsai.Audio"
                  xmlns:dsp="clr-namespace:Bonsai.Dsp;assembly=Bonsai.Dsp"
                  xmlns:scr="clr-namespace:Bonsai.Scripting.Expressions;assembly=Bonsai.Scripting.Expressions"
                  xmlns="https://bonsai-rx.org/2018/workflow">
-  <Description>The domes' preflight, run from app-rig-control's Preflight page and card as the test mouse: the domes' rig list (OpenRigs.Devices DomeHardware) opens and readies every device as a task does, no experiment folder (NoExperimentFolder), and the lab's check (OpenRigs.Devices PreflightChecks) counts each rig.yml device from its piece's data (the rig list's taps, OpenRigs.Devices DomeHardwareTaps) and, from Go, writes the raw rows to RawFile with the questions of TaskPath (config\task-dome.yml). A device that fails as it opens stops the preflight naming it, as it stops a task. Pulse and Reset on BehaviorBoard-Main are the board's ManualPulses piece; the spouts move by the lick spout stage's own commands. Each rig.yml speaker plays a test sound while its question is asked (SpeakerTest), and the projector shows a test pattern (TestPattern). coen_qc_preflight_rig.judge applies the thresholds.</Description>
+  <Description>The domes' preflight, run from app-rig-control's Preflight page and card as the test mouse: the domes' rig list (OpenRigs.Devices DomeHardware) opens and readies every device as a task does, no experiment folder (NoExperimentFolder), and the lab's check (OpenRigs.Devices PreflightChecks) counts each rig.yml device from its piece's data (the rig list's taps, OpenRigs.Devices DomeHardwareTaps) and, from Go, writes the raw rows to RawFile with the questions of TaskPath (config\task-dome.yml). A device that fails as it opens stops the preflight naming it, as it stops a task. Pulse and Reset on BehaviorBoard-Main are the board's ManualPulses piece; the spouts move by the lick spout stage's own commands. Each rig.yml speaker plays a test sound while its question is asked (SpeakerTest), the projector shows a test pattern (TestPattern), and the microphone's first 2 s from Go are written beside RawFile for the judge (MicrophoneBurst). coen_qc_preflight_rig.judge applies the thresholds.</Description>
   <Workflow>
     <Nodes>
       <Expression xsi:type="ExternalizedMapping">
@@ -82,7 +83,9 @@
         </Workflow>
       </Expression>
       <Expression xsi:type="ExternalizedMapping">
-        <Property Name="RawFile" Description="Where the raw rows go; a launch property." />
+        <Property Name="RawFile" Description="Where the raw rows go, and the microphone's burst beside them; a launch property." />
+      </Expression>
+      <Expression xsi:type="ExternalizedMapping">
         <Property Name="TaskPath" Description="The task file app-rig-control writes at Go: config\task-dome.yml with the form's edits." />
       </Expression>
       <Expression xsi:type="IncludeWorkflow" Path="OpenRigs.Devices:PreflightChecks.bonsai">
@@ -350,6 +353,83 @@
           </Edges>
         </Workflow>
       </Expression>
+      <Expression xsi:type="GroupWorkflow">
+        <Name>MicrophoneBurst</Name>
+        <Description>The microphone's burst for the judge (coen_qc_preflight_rig.microphone): its first 2 s of buffers from Go (Microphone-UltraMic.Data, the rig list's Microphone piece; the mic is counted in turn with the rest, so 2 s, not the count's 5) written as a WAV at rig.yml's sampleRate beside RawFile (&lt;RawFile stem&gt;-Microphone-UltraMic.wav), replacing the last run's. Nothing on a rig whose rig.yml has no microphone.</Description>
+        <Workflow>
+          <Nodes>
+            <Expression xsi:type="ExternalizedMapping">
+              <Property Name="Value" DisplayName="RawFile" Description="Where the raw rows go; the burst is written beside it." />
+            </Expression>
+            <Expression xsi:type="StringProperty">
+              <Value>preflight-raw.csv</Value>
+            </Expression>
+            <Expression xsi:type="scr:ExpressionTransform">
+              <scr:Expression>it.Remove(it.LastIndexOf(".")) + "-Microphone-UltraMic.wav"</scr:Expression>
+            </Expression>
+            <Expression xsi:type="PropertyMapping">
+              <PropertyMappings>
+                <Property Name="FileName" Selector="it" />
+              </PropertyMappings>
+            </Expression>
+            <Expression xsi:type="SubscribeSubject">
+              <Name>Microphone-UltraMic</Name>
+            </Expression>
+            <Expression xsi:type="scr:ExpressionCondition">
+              <scr:Expression>it.Settings != null</scr:Expression>
+            </Expression>
+            <Expression xsi:type="PropertyMapping">
+              <PropertyMappings>
+                <Property Name="SampleRate" Selector="Settings.SampleRate" />
+              </PropertyMappings>
+            </Expression>
+            <Expression xsi:type="SubscribeSubject">
+              <Name>Microphone-UltraMic.Data</Name>
+            </Expression>
+            <Expression xsi:type="SubscribeSubject">
+              <Name>ExperimentGo</Name>
+            </Expression>
+            <Expression xsi:type="Combinator">
+              <Combinator xsi:type="rx:SkipUntil" />
+            </Expression>
+            <Expression xsi:type="SubscribeSubject">
+              <Name>ExperimentGo</Name>
+            </Expression>
+            <Expression xsi:type="Combinator">
+              <Combinator xsi:type="rx:Delay">
+                <rx:DueTime>PT2S</rx:DueTime>
+              </Combinator>
+            </Expression>
+            <Expression xsi:type="Combinator">
+              <Combinator xsi:type="rx:TakeUntil" />
+            </Expression>
+            <Expression xsi:type="Combinator">
+              <Combinator xsi:type="bau:AudioWriter">
+                <bau:FileName />
+                <bau:Suffix>None</bau:Suffix>
+                <bau:Buffered>true</bau:Buffered>
+                <bau:Overwrite>true</bau:Overwrite>
+                <bau:SampleRate>192000</bau:SampleRate>
+              </Combinator>
+            </Expression>
+          </Nodes>
+          <Edges>
+            <Edge From="0" To="1" Label="Source1" />
+            <Edge From="1" To="2" Label="Source1" />
+            <Edge From="2" To="3" Label="Source1" />
+            <Edge From="4" To="5" Label="Source1" />
+            <Edge From="5" To="6" Label="Source1" />
+            <Edge From="7" To="9" Label="Source1" />
+            <Edge From="8" To="9" Label="Source2" />
+            <Edge From="10" To="11" Label="Source1" />
+            <Edge From="9" To="12" Label="Source1" />
+            <Edge From="11" To="12" Label="Source2" />
+            <Edge From="12" To="13" Label="Source1" />
+            <Edge From="3" To="13" Label="Source2" />
+            <Edge From="6" To="13" Label="Source3" />
+          </Edges>
+        </Workflow>
+      </Expression>
       <Expression xsi:type="lv:StreamDevices">
         <Name>LiveView</Name>
         <Description>Streams every rig.yml device the pieces publish (their &lt;Device&gt;.Data) to app-rig-control's live view (OpenRigs.LiveView): data on TCP 5556, video on 5558. No experiment folder, so the session key stays ready. Last in the workflow: it finds only subjects built before it.</Description>
@@ -361,7 +441,9 @@
       <Edge From="0" To="1" Label="Source1" />
       <Edge From="3" To="4" Label="Source1" />
       <Edge From="5" To="6" Label="Source1" />
-      <Edge From="7" To="8" Label="Source1" />
+      <Edge From="7" To="9" Label="Source1" />
+      <Edge From="8" To="9" Label="Source2" />
+      <Edge From="7" To="13" Label="Source1" />
     </Edges>
   </Workflow>
 </WorkflowBuilder>
