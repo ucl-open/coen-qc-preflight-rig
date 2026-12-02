@@ -13,6 +13,7 @@ import csv
 import hashlib
 import json
 import subprocess
+import wave
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -81,13 +82,17 @@ def _microphone(device: Planned, measures: dict, limits: dict, raw: Path | None)
     age = (Path(raw).stat().st_mtime - burst.stat().st_mtime) / 60
     if age > limits["maxBurstAgeMinutes"]:
         return f"burst is from an earlier run: {age:.0f} min older than the raw rows, {limits['maxBurstAgeMinutes']} at most"
-    b = microphone.read(burst)
+    try:
+        b = microphone.read(burst)
+    except (wave.Error, EOFError) as error:  # not PCM at all, such as a float WAV
+        return f"burst is not 16-bit PCM: {error}"
+    # From the buffers themselves (AudioWriter writes their channels and depth), so these can differ from rig.yml's;
+    # checked before the length, which counts 16-bit samples.
+    if (b.channels, b.bits) != (1, 16):
+        return f"recorded {b.channels} channel, {b.bits} bit; 1 channel, 16 bit needed"
     want = limits["minBurstFraction"] * microphone.BURST_SECONDS * settings.sample_rate
     if b.samples.size < want:
         return f"burst too short: {b.samples.size / settings.sample_rate:.2f} s, {want / settings.sample_rate:.2f} needed"
-    # From the buffers themselves (AudioWriter writes their channels and depth), so these can differ from rig.yml's.
-    if (b.channels, b.bits) != (1, 16):
-        return f"recorded {b.channels} channel, {b.bits} bit; 1 channel, 16 bit needed"
     level = microphone.level_db(b)
     if level < limits["minLevelDb"]:
         return f"silent: {level:.1f} dB above the 16-bit floor, {limits['minLevelDb']} needed"

@@ -280,6 +280,21 @@ def test_a_missing_burst_or_the_wrong_channels_fail(tmp_path):
     assert _mic(tmp_path, stereo) == "recorded 2 channel, 16 bit; 1 channel, 16 bit needed"
 
 
+def test_a_24_bit_or_float_burst_fails_as_its_format_not_as_short(tmp_path):
+    import struct
+    import wave
+
+    wav = judge.burst_path(tmp_path / "raw.csv", "Microphone-UltraMic")
+    with wave.open(str(wav), "wb") as w:
+        w.setnchannels(1), w.setsampwidth(3), w.setframerate(192000)
+        w.writeframes(bytes(3 * 2 * 192000))
+    assert _mic(tmp_path, wav) == "recorded 1 channel, 24 bit; 1 channel, 16 bit needed"
+    data = bytes(4 * 2 * 192000)  # IEEE float (format 3), which the wave module cannot read
+    wav.write_bytes(b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 3, 1, 192000, 768000, 4, 32)
+                    + b"data" + struct.pack("<I", len(data)) + data)
+    assert _mic(tmp_path, wav).startswith("burst is not 16-bit PCM: ")
+
+
 def test_a_short_burst_fails_as_short_not_as_no_ultrasound(tmp_path):
     # A run stopped early, or a writer that failed: 0.5 s of good noise.
     assert _mic(tmp_path, _wav(tmp_path, _noise(0.5))) == "burst too short: 0.50 s, 1.80 needed"
