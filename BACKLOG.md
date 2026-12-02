@@ -6,7 +6,6 @@ History is in `git log`.
 
 - Run the bbox preflight on a rig: it has not run on one since the rig lists (16 Nov 2026). The dome preflight has not run headless (a dome run opens the projector full screen).
 - A dome stop can be held in BonVision's teardown (`ReplaySubject<OpenTK.Matrix4>` Unsubscribe under the draw chain, GREEN-DOME-2, 15 Nov 2026); `EndAfterStop` ends Bonsai 2 s after the stop meanwhile. Wants full stacks of a held stop (`GraceSeconds` 0 in a scratch copy).
-- Other checks a person confirms: a drop seen at each reward valve, the wheel turned and counted.
 - Thresholds set on a rig.
 
 ## Decided
