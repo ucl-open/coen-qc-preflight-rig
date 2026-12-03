@@ -5,6 +5,7 @@ from pathlib import Path
 import pydantic
 import pytest
 import yaml
+from open_rigs.components import Microphone
 
 from coen_qc_preflight_rig import judge, plan, rig
 
@@ -197,3 +198,120 @@ def test_check_commit_ignores_a_csproj_bump(tmp_path):
     git("add", ".")
     git("commit", "-qm", "packages")
     assert made and judge.check_commit(tmp_path) == made
+
+
+# The microphone (lib-open-rigs PR #36's Microphone-UltraMic): judged on its own until the lib pin includes it in plan().
+ULTRAMIC = plan.Planned("microphone", "ultraMic",
+                        Microphone(deviceName="Microphone (UltraMic 192K 16 bi", sampleRate=192000, bufferLengthMs=100))
+MIC_LIMITS = yaml.safe_load(THRESHOLDS.read_text(encoding="utf-8"))["microphone"]
+BUFFERS = {"buffers": ("50", ""), "seconds": ("5", "")}  # 10 a second, as bufferLengthMs 100 gives
+
+
+def _mic(folder, burst=None, measures=BUFFERS, age_s=30):
+    """The verdict on burst (copied in as folder's raw-Microphone-UltraMic.wav) beside a raw file closed age_s after it."""
+    import os
+    import shutil
+
+    raw = folder / "raw.csv"
+    wav = judge.burst_path(raw, "Microphone-UltraMic")
+    if burst is not None and burst != wav:
+        shutil.copy(burst, wav)
+    raw.write_text("device,measure,value,detail\n", encoding="utf-8")
+    if wav.is_file():
+        then = raw.stat().st_mtime - age_s
+        os.utime(wav, (then, then))
+    return judge.device_verdict(ULTRAMIC, measures, MIC_LIMITS, None, raw)
+
+
+def _wav(folder, samples, rate=192000, channels=1):
+    import wave
+
+    import numpy as np
+
+    f = folder / "raw-Microphone-UltraMic.wav"
+    with wave.open(str(f), "wb") as w:
+        w.setnchannels(channels), w.setsampwidth(2), w.setframerate(rate)
+        w.writeframes(np.asarray(samples, "<i2").tobytes())
+    return f
+
+
+def _noise(seconds=2.0):
+    import numpy as np
+
+    return np.random.default_rng(0).normal(0, 300, int(seconds * 192000))  # white to 96 kHz, well above the floor
+
+
+def test_the_burst_sits_beside_the_raw_rows():
+    assert judge.burst_path(Path("C:/x/preflight/raw.csv"), "Microphone-UltraMic") == Path("C:/x/preflight/raw-Microphone-UltraMic.wav")
+
+
+def test_a_mic_opened_in_exclusive_mode_passes(tmp_path):
+    # GREEN-DOME-1, 2 Dec 2026: 2 s from the middle of a 10 s capture through WASAPI exclusive, room noise only.
+    assert _mic(tmp_path, FIXTURES / "microphone-exclusive.wav") == ""
+
+
+def test_a_mic_through_windows_48_khz_shared_path_fails_for_nothing_above_24_khz(tmp_path):
+    # The same mic and room through Bonsai.Audio AudioCapture: labelled 192 kHz, flat at the 16-bit floor above 24 kHz.
+    why = _mic(tmp_path, FIXTURES / "microphone-openal.wav")
+    assert why.startswith("nothing above 24 kHz: 24-40 kHz "), why
+
+
+def test_synthetic_broadband_noise_passes(tmp_path):
+    assert _mic(tmp_path, _wav(tmp_path, _noise())) == ""
+
+
+def test_silence_fails(tmp_path):
+    import numpy as np
+
+    assert _mic(tmp_path, _wav(tmp_path, np.zeros(2 * 192000))).startswith("silent: ")
+
+
+def test_too_few_buffers_fail(tmp_path):
+    good = FIXTURES / "microphone-exclusive.wav"
+    assert _mic(tmp_path, good, {"buffers": ("48", ""), "seconds": ("5", "")}) == "9.6 buffers/s, 9.8 needed"
+    assert _mic(tmp_path, good, {"error": ("", "in use")}) == "in use"
+
+
+def test_a_missing_burst_or_the_wrong_channels_fail(tmp_path):
+    import numpy as np
+
+    assert _mic(tmp_path) == "no burst recorded beside the raw rows"
+    stereo = _wav(tmp_path, np.zeros(4 * 192000), channels=2)
+    assert _mic(tmp_path, stereo) == "recorded 2 channel, 16 bit; 1 channel, 16 bit needed"
+
+
+def test_a_24_bit_or_float_burst_fails_as_its_format_not_as_short(tmp_path):
+    import struct
+    import wave
+
+    wav = judge.burst_path(tmp_path / "raw.csv", "Microphone-UltraMic")
+    with wave.open(str(wav), "wb") as w:
+        w.setnchannels(1), w.setsampwidth(3), w.setframerate(192000)
+        w.writeframes(bytes(3 * 2 * 192000))
+    assert _mic(tmp_path, wav) == "recorded 1 channel, 24 bit; 1 channel, 16 bit needed"
+    data = bytes(4 * 2 * 192000)  # IEEE float (format 3), which the wave module cannot read
+    wav.write_bytes(b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 3, 1, 192000, 768000, 4, 32)
+                    + b"data" + struct.pack("<I", len(data)) + data)
+    assert _mic(tmp_path, wav).startswith("burst is not 16-bit PCM: ")
+
+
+def test_a_short_burst_fails_as_short_not_as_no_ultrasound(tmp_path):
+    # A run stopped early, or a writer that failed: 0.5 s of good noise.
+    assert _mic(tmp_path, _wav(tmp_path, _noise(0.5))) == "burst too short: 0.50 s, 1.80 needed"
+
+
+def test_an_earlier_run_s_burst_fails(tmp_path):
+    assert _mic(tmp_path, _wav(tmp_path, _noise()), age_s=3 * 3600) == \
+        "burst is from an earlier run: 180 min older than the raw rows, 60 at most"
+
+
+def test_the_floor_is_rounding_noise():
+    import numpy as np
+
+    from coen_qc_preflight_rig import microphone
+
+    # Uniform rounding error (variance 1/12) measures at the analytic floor, within a few tenths of a dB.
+    x = np.random.default_rng(1).uniform(-0.5, 0.5, 4 * 192000)
+    b = microphone.Burst(192000, 1, 16, x)
+    assert abs(microphone.band_db(b) - microphone.floor_db()) < 0.3
+    assert abs(microphone.level_db(b)) < 0.1

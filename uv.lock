@@ -30,6 +30,7 @@ name = "coen-qc-preflight-rig"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "numpy" },
     { name = "open-rigs" },
     { name = "pyyaml" },
 ]
@@ -41,7 +42,8 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "open-rigs", git = "https://github.com/Coen-Lab/lib-open-rigs?rev=34252e435264c1ed035866bddb648bfdc881c7d2" },
+    { name = "numpy" },
+    { name = "open-rigs", git = "https://github.com/Coen-Lab/lib-open-rigs?rev=080bbbd3d430d81d0c74322b01df8e7328075107" },
     { name = "pyyaml" },
 ]
 
@@ -259,7 +261,7 @@ wheels = [
 [[package]]
 name = "open-rigs"
 version = "0.0.0"
-source = { git = "https://github.com/Coen-Lab/lib-open-rigs?rev=34252e435264c1ed035866bddb648bfdc881c7d2#34252e435264c1ed035866bddb648bfdc881c7d2" }
+source = { git = "https://github.com/Coen-Lab/lib-open-rigs?rev=080bbbd3d430d81d0c74322b01df8e7328075107#080bbbd3d430d81d0c74322b01df8e7328075107" }
 dependencies = [
     { name = "jsonschema" },
     { name = "pydantic" },

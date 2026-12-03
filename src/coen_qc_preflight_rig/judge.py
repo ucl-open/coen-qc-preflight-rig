@@ -2,6 +2,7 @@
 
 The workflow writes one row per measurement, `device,measure,value,detail`: a device that failed to open
 writes `error` with the message; a Harp board `messages` and `seconds`; a camera `frames` and `seconds`;
+a microphone `buffers` and `seconds`, with a burst of its audio beside the raw file (`<raw stem>-<device>.wav`);
 a section a person confirms `person` (1 yes, 0 no); a speaker array also `sounds:<speaker>` for each rig.yml
 speaker, the test sounds the mixer was sent on its channel. Every device rig.yml declares must report, and
 nothing else may: a missing or extra device fails the check, so a workflow that starts the wrong
@@ -12,11 +13,13 @@ import csv
 import hashlib
 import json
 import subprocess
+import wave
 from datetime import datetime, timezone
 from pathlib import Path
 
 import yaml
 
+from coen_qc_preflight_rig import microphone
 from coen_qc_preflight_rig.plan import Planned, plan
 from coen_qc_preflight_rig.rig import load
 from open_rigs.rigs.lab_rig import LabRig
@@ -55,8 +58,53 @@ def _trigger_hz(rig: LabRig, camera: str) -> float | None:
     return None
 
 
-def device_verdict(device: Planned, measures: dict | None, limits: dict, rig: LabRig) -> str:
-    """"" when the device passed, else why not, as a sentence fragment."""
+def burst_path(raw: Path, device: str) -> Path:
+    """Where the workflow writes a microphone's burst: beside the raw rows (MicrophoneBurst in src\\dome.bonsai)."""
+    return Path(raw).with_name(f"{Path(raw).stem}-{device}.wav")
+
+
+def _microphone(device: Planned, measures: dict, limits: dict, raw: Path | None) -> str:
+    """In order: its buffers arrived (a mic that cannot open, in use or at the wrong rate, stops the run at Start in
+    the lib's Microphone piece, naming it, so never reaches here), the burst is this run's, full length, 1 channel and
+    16 bit, not silent, and holds the mic's own noise above 24 kHz. The WAV header's rate is rig.yml's (MicrophoneBurst
+    maps it), so a capture through Windows' 48 kHz shared path (2 Dec 2026) is caught by the ultrasound alone."""
+    settings = device.settings
+    buffers, seconds = _number(measures, "buffers"), _number(measures, "seconds")
+    need = limits["minBufferFraction"] * 1000 / settings.buffer_length_ms
+    rate = buffers / seconds if buffers and seconds else 0.0
+    if rate < need:
+        return f"{rate:.1f} buffers/s, {need:.1f} needed"
+    burst = burst_path(raw, device.name) if raw else None
+    if burst is None or not burst.is_file():
+        return "no burst recorded beside the raw rows"
+    # The raw rows close at the run's end, after the burst; a burst older than a run can last is a stale one left
+    # by an earlier run (MicrophoneBurst overwrites it only when buffers come).
+    age = (Path(raw).stat().st_mtime - burst.stat().st_mtime) / 60
+    if age > limits["maxBurstAgeMinutes"]:
+        return f"burst is from an earlier run: {age:.0f} min older than the raw rows, {limits['maxBurstAgeMinutes']} at most"
+    try:
+        b = microphone.read(burst)
+    except (wave.Error, EOFError) as error:  # not PCM at all, such as a float WAV
+        return f"burst is not 16-bit PCM: {error}"
+    # From the buffers themselves (AudioWriter writes their channels and depth), so these can differ from rig.yml's;
+    # checked before the length, which counts 16-bit samples.
+    if (b.channels, b.bits) != (1, 16):
+        return f"recorded {b.channels} channel, {b.bits} bit; 1 channel, 16 bit needed"
+    want = limits["minBurstFraction"] * microphone.BURST_SECONDS * settings.sample_rate
+    if b.samples.size < want:
+        return f"burst too short: {b.samples.size / settings.sample_rate:.2f} s, {want / settings.sample_rate:.2f} needed"
+    level = microphone.level_db(b)
+    if level < limits["minLevelDb"]:
+        return f"silent: {level:.1f} dB above the 16-bit floor, {limits['minLevelDb']} needed"
+    lo, hi = microphone.ULTRASOUND
+    above = microphone.band_db(b) - microphone.floor_db()
+    if above < limits["minUltrasoundDb"]:
+        return f"nothing above 24 kHz: {lo // 1000}-{hi // 1000} kHz {above:.1f} dB above the 16-bit floor, {limits['minUltrasoundDb']} needed"
+    return ""
+
+
+def device_verdict(device: Planned, measures: dict | None, limits: dict, rig: LabRig, raw: Path | None = None) -> str:
+    """"" when the device passed, else why not, as a sentence fragment. raw: the raw rows, beside a microphone's burst."""
     if not measures:
         return "did not report"
     if "error" in measures:
@@ -75,6 +123,8 @@ def device_verdict(device: Planned, measures: dict | None, limits: dict, rig: La
         return "" if _number(measures, "person") == 1 else "not confirmed by the person"
     if "minFrameRate" in limits:
         return ""
+    if "minBufferFraction" in limits:
+        return _microphone(device, measures, limits, raw)
     if "minMessages" in limits:
         n = _number(measures, "messages")
         return "" if n is not None and n >= limits["minMessages"] else f"{n or 0:g} messages, {limits['minMessages']} needed"
@@ -109,7 +159,7 @@ def judge(rig_yml: Path, raw: Path, thresholds: Path, rig_name: str, commit: str
     planned = plan(rig)
     devices = []
     for device in planned:
-        why = device_verdict(device, rows.get(device.name), limits.get(device.kind) or {}, rig)
+        why = device_verdict(device, rows.get(device.name), limits.get(device.kind) or {}, rig, raw)
         devices.append({"device": device.name, "ok": not why, "why": why})
     for extra in sorted(set(rows) - {d.name for d in planned}):
         devices.append({"device": extra, "ok": False, "why": "checked, but rig.yml does not declare it"})

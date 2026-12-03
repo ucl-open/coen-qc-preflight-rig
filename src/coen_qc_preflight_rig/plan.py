@@ -11,6 +11,7 @@ _FIELDS = {
     "stepperDriver": "stepper_driver",
     "licketySplit": "lickety_split",
     "camera": "camera",
+    "microphone": "microphone",  # a preflight kind from lib-open-rigs' OpenRigs.Devices .93 (PR #36)
     "speakerArray": "speaker_array",
     "projector": "projector",
 }
