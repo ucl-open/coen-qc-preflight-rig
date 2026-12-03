@@ -361,8 +361,10 @@
             <Expression xsi:type="ExternalizedMapping">
               <Property Name="Value" DisplayName="RawFile" Description="Where the raw rows go; the burst is written beside it." />
             </Expression>
-            <Expression xsi:type="StringProperty">
-              <Value>preflight-raw.csv</Value>
+            <Expression xsi:type="Combinator">
+              <Combinator xsi:type="StringProperty">
+                <Value>preflight-raw.csv</Value>
+              </Combinator>
             </Expression>
             <Expression xsi:type="scr:ExpressionTransform">
               <scr:Expression>it.Remove(it.LastIndexOf(".")) + "-Microphone-UltraMic.wav"</scr:Expression>
