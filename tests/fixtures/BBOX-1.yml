@@ -21,6 +21,7 @@ behaviorBoard:
 
 camera:
   overhead:
+    discriminatorType: SpinnakerCamera   # a FLIR camera, opened through Spinnaker
     serialNumber: "23201539"
     exposureUs: 3000
     gainDb: 1

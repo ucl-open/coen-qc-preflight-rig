@@ -11,7 +11,7 @@
                  xmlns:dsp="clr-namespace:Bonsai.Dsp;assembly=Bonsai.Dsp"
                  xmlns:scr="clr-namespace:Bonsai.Scripting.Expressions;assembly=Bonsai.Scripting.Expressions"
                  xmlns="https://bonsai-rx.org/2018/workflow">
-  <Description>The domes' preflight, run from app-rig-control's Preflight page and card as the test mouse: the domes' rig list (OpenRigs.Devices DomeHardware) opens and readies every device as a task does, no experiment folder (NoExperimentFolder), and the lab's check (OpenRigs.Devices PreflightChecks) counts each rig.yml device from its piece's data (the rig list's taps, OpenRigs.Devices DomeHardwareTaps) and, from Go, writes the raw rows to RawFile with the questions of TaskPath (config\task-dome.yml). A device that fails as it opens stops the preflight naming it, as it stops a task. Pulse and Reset on BehaviorBoard-Main are the board's ManualPulses piece; the spouts move by the lick spout stage's own commands. Each rig.yml speaker plays a test sound while its question is asked (SpeakerTest), the projector shows a test pattern (TestPattern), and the microphone's first 2 s from Go are written beside RawFile for the judge (MicrophoneBurst). coen_qc_preflight_rig.judge applies the thresholds.</Description>
+  <Description>The domes' preflight, run from app-rig-control's Preflight page and card as the test mouse: the domes' rig list (OpenRigs.Devices DomeHardware) opens and readies every device as a task does, no experiment folder (NoExperimentFolder), and the lab's check (OpenRigs.Devices PreflightChecks) counts each rig.yml device from its piece's data (the rig list's taps, OpenRigs.Devices DomeHardwareTaps) and, from Go, writes the raw rows to RawFile with the questions of TaskPath (config\task-dome.yml). A device that fails as it opens stops the preflight naming it, as it stops a task. Pulse and Reset on BehaviorBoard-Main are the board's ManualPulses piece; the spouts move by the lick spout stage's own commands. Each rig.yml speaker plays a test sound while its question is asked (SpeakerTest), the projector shows a test pattern (TestPattern), and the microphone's first 2 s from Go are written beside RawFile for the judge (MicrophoneBurst). A rig.yml Zapit camera (camera: zapit:, named by zapit.camera) is opened alone by OpenRigs.Opto.ZapitBonsai ZapitCameraView, which taps it for the check as Camera-Zapit. coen_qc_preflight_rig.judge applies the thresholds.</Description>
   <Workflow>
     <Nodes>
       <Expression xsi:type="ExternalizedMapping">
@@ -431,6 +431,9 @@
             <Edge From="6" To="13" Label="Source3" />
           </Edges>
         </Workflow>
+      </Expression>
+      <Expression xsi:type="IncludeWorkflow" Path="OpenRigs.Opto.ZapitBonsai:ZapitCameraView.bonsai">
+        <Description>The Zapit camera, rig.yml's camera: zapit: entry (Camera-Zapit), opened alone: no NI card, laser or galvos, nothing recorded, so on a rig with or without zapit.device. Its frames go to Camera-Zapit.Data, which LiveView streams, and into the check's DeviceTicks through the piece's own PreflightTap, so PreflightChecks' Camera-Zapit row counts them as any camera's. A camera that stops is said once on ZapitCameraError and on stderr, and the preflight goes on. Nothing on a rig whose zapit block names no camera (zapit.camera), and no row. After PreflightChecks (DeviceTicks) and before LiveView, which finds only subjects built before it.</Description>
       </Expression>
       <Expression xsi:type="lv:StreamDevices">
         <Name>LiveView</Name>

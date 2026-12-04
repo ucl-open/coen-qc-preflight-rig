@@ -81,18 +81,21 @@ licketySplit:
 
 camera:
   face:
+    discriminatorType: SpinnakerCamera   # a FLIR camera, opened through Spinnaker
     serialNumber: "23201535"
     exposureUs: 19000    # microseconds
     gainDb: 0
     binning: 1
     pixelFormat: Mono8     # stated: left out, a camera keeps the format stored on it
   pupil:
+    discriminatorType: SpinnakerCamera   # a FLIR camera, opened through Spinnaker
     serialNumber: "26120781"
     exposureUs: 19000    # microseconds
     gainDb: 0
     binning: 1
     pixelFormat: Mono8     # stated: left out, a camera keeps the format stored on it
   body:
+    discriminatorType: SpinnakerCamera   # a FLIR camera, opened through Spinnaker
     serialNumber: "23199186"
     exposureUs: 19000    # microseconds
     gainDb: 0
