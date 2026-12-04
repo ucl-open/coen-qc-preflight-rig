@@ -16,11 +16,12 @@ DOME = ["BehaviorBoard-Main", "TimestampGeneratorGen3-Main", "StepperDriver-A", 
         "SpeakerArray", "Projector"]
 DOMES = ["GREEN-DOME-1", "GREEN-DOME-2", "BLUE-OPTO-1", "BLUE-OPTO-2"]
 BBOXES = ["BBOX-1"]  # BBOX-2's still has CHANGE-ME for its board and camera
+ZAPIT_DOME = DOME[:9] + ["Camera-Zapit"] + DOME[9:]  # BLUE-OPTO-2: its camera: zapit: entry is one more camera
 
 
 @pytest.mark.parametrize("name", DOMES)
 def test_a_dome_plans_every_device(name):
-    assert [d.name for d in plan.plan(rig.load(FIXTURES / f"{name}.yml"))] == DOME
+    assert [d.name for d in plan.plan(rig.load(FIXTURES / f"{name}.yml"))] == (ZAPIT_DOME if name == "BLUE-OPTO-2" else DOME)
 
 
 @pytest.mark.parametrize("name", DOMES + BBOXES)
@@ -154,6 +155,66 @@ def test_speakers_the_mixer_was_sent_no_test_sound_fail_whatever_the_person_says
 def test_a_slow_projector_fails_whatever_the_person_says(tmp_path):
     assert _dome(tmp_path, [("frames", "50"), ("seconds", "5"), ("person", "1")]) == \
         {"Projector": "10.0 frames/s drawn, 55 needed"}
+
+
+ZAPIT_PFS = FIXTURES / "calibration" / "Zapit-Experiment.pfs"  # BLUE-OPTO-2's: TriggerMode Off, 30.0003 Hz
+
+
+def _opto(tmp_path, zapit, rig_yml=FIXTURES / "BLUE-OPTO-2.yml"):
+    """BLUE-OPTO-2's failed devices, every other device passing; zapit: Camera-Zapit's (measure, value) rows."""
+    rows = [(d, "messages", "9", "") for d in DOME[:6]] + \
+           [(d, m, v, "") for d in DOME[6:9] for m, v in (("frames", "250"), ("seconds", "5"))] + \
+           [("Camera-Zapit", m, v, "") for m, v in zapit] + \
+           [("SpeakerArray", f"sounds:{s}", n, "") for s, n in SOUNDS.items()] + [("SpeakerArray", "person", "1", "")] + \
+           [("Projector", m, v, "") for m, v in PROJECTED]
+    record = judge.judge(rig_yml, _raw(tmp_path, rows), THRESHOLDS, "BLUE-OPTO-2", "abc")
+    return {d["device"]: d["why"] for d in record["devices"] if not d["ok"]}
+
+
+def test_the_zapit_camera_is_one_row_from_the_camera_list():
+    names = [d.name for d in plan.plan(rig.load(FIXTURES / "BLUE-OPTO-2.yml"))]
+    assert names.count("Camera-Zapit") == 1
+    assert "Camera-Zapit" not in [d.name for d in plan.plan(rig.load(FIXTURES / "BLUE-OPTO-1.yml"))]  # no entry, no row
+
+
+def test_the_free_running_zapit_camera_is_held_to_90_percent_of_its_pfs_rate(tmp_path):
+    # No CameraTrigger line names it: 0.90 x 30.0003 Hz (AcquisitionFrameRate) = 27.0003 frames/s.
+    assert _opto(tmp_path, [("frames", "271"), ("seconds", "10")]) == {}
+    assert _opto(tmp_path, [("frames", "269"), ("seconds", "10")]) == {"Camera-Zapit": "26.9 frames/s, 27.0 needed"}
+
+
+def test_a_zapit_camera_that_sends_nothing_fails(tmp_path):
+    assert _opto(tmp_path, []) == {"Camera-Zapit": "did not report"}
+    assert _opto(tmp_path, [("frames", "0"), ("seconds", "5")]) == {"Camera-Zapit": "no frames"}
+    assert _opto(tmp_path, [("error", "")]) == {"Camera-Zapit": "failed"}
+
+
+M9 = "Camera-Zapit runs free but calibration/Zapit-Experiment.pfs gives no AcquisitionFrameRate to judge by"
+
+
+@pytest.mark.parametrize("pfs", [None, "not a pfs\n", "triggered"])
+def test_a_free_running_camera_without_a_readable_rate_fails(tmp_path, pfs):
+    # The .pfs resolves against the folder of the rig.yml the judge reads: missing, not a .pfs, or not free running.
+    folder = tmp_path / "rig"
+    (folder / "calibration").mkdir(parents=True)
+    rig_yml = folder / "rig.yml"
+    rig_yml.write_bytes((FIXTURES / "BLUE-OPTO-2.yml").read_bytes())
+    if pfs == "triggered":
+        text = ZAPIT_PFS.read_text(encoding="utf-8").replace("TriggerMode\t{TriggerSelector=FrameStart}\tOff", "TriggerMode\t{TriggerSelector=FrameStart}\tOn")
+        assert "\tOn" in text
+        (folder / "calibration" / "Zapit-Experiment.pfs").write_text(text, encoding="utf-8")
+    elif pfs:
+        (folder / "calibration" / "Zapit-Experiment.pfs").write_text(pfs, encoding="utf-8")
+    assert _opto(tmp_path, [("frames", "300"), ("seconds", "10")], rig_yml) == {"Camera-Zapit": M9}
+
+
+def test_a_zapit_camera_a_trigger_line_names_is_held_to_the_trigger(tmp_path):
+    # Named on DO0 (50 Hz), it is judged as any triggered camera: 0.98 x 50.
+    data = yaml.safe_load((FIXTURES / "BLUE-OPTO-2.yml").read_text(encoding="utf-8"))
+    data["behaviorBoard"]["main"]["wiring"]["DO0"]["targets"].append("Camera-Zapit")
+    rig_yml = tmp_path / "rig.yml"
+    rig_yml.write_text(yaml.safe_dump(data), encoding="utf-8")
+    assert _opto(tmp_path, [("frames", "271"), ("seconds", "10")], rig_yml) == {"Camera-Zapit": "27.1 frames/s, 49.0 needed"}
 
 
 def test_the_record_is_dated_by_the_raw_file(tmp_path):

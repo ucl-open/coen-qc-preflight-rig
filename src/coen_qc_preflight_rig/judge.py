@@ -22,6 +22,8 @@ import yaml
 from coen_qc_preflight_rig import microphone
 from coen_qc_preflight_rig.plan import Planned, plan
 from coen_qc_preflight_rig.rig import load
+from open_rigs.components.video import PylonCamera
+from open_rigs.rigs import pfs
 from open_rigs.rigs.lab_rig import LabRig
 
 
@@ -56,6 +58,18 @@ def _trigger_hz(rig: LabRig, camera: str) -> float | None:
             if trigger is not None and line is not None and line.device == "CameraTrigger" and camera in (line.targets or []):
                 return float(trigger.trigger0_frequency if output == 0 else trigger.trigger1_frequency)
     return None
+
+
+def _free_running_hz(camera: PylonCamera, rig_dir: Path | None) -> float | None:
+    """The rate a PylonCamera no trigger line names runs at: its .pfs's AcquisitionFrameRate with every TriggerMode
+    Off (lib's reader), the pfsPath resolved against rig.yml's folder as lib resolves it; None when unreadable."""
+    if rig_dir is None:
+        return None
+    try:
+        plain, selected, _ = pfs.read(Path(rig_dir) / str(camera.pfs_path))
+    except (OSError, ValueError):
+        return None
+    return pfs.free_running_hz(plain, selected)
 
 
 def burst_path(raw: Path, device: str) -> Path:
@@ -103,8 +117,10 @@ def _microphone(device: Planned, measures: dict, limits: dict, raw: Path | None)
     return ""
 
 
-def device_verdict(device: Planned, measures: dict | None, limits: dict, rig: LabRig, raw: Path | None = None) -> str:
-    """"" when the device passed, else why not, as a sentence fragment. raw: the raw rows, beside a microphone's burst."""
+def device_verdict(device: Planned, measures: dict | None, limits: dict, rig: LabRig, raw: Path | None = None,
+                   rig_dir: Path | None = None) -> str:
+    """"" when the device passed, else why not, as a sentence fragment. raw: the raw rows, beside a microphone's burst;
+    rig_dir: rig.yml's folder, against which a free-running camera's pfsPath resolves."""
     if not measures:
         return "did not report"
     if "error" in measures:
@@ -129,11 +145,22 @@ def device_verdict(device: Planned, measures: dict | None, limits: dict, rig: La
         n = _number(measures, "messages")
         return "" if n is not None and n >= limits["minMessages"] else f"{n or 0:g} messages, {limits['minMessages']} needed"
     if "minRateFraction" in limits:
-        frames, seconds, hz = _number(measures, "frames"), _number(measures, "seconds"), _trigger_hz(rig, device.name)
+        # A camera a CameraTrigger line names runs at that trigger; a PylonCamera no line names runs free at its .pfs's
+        # rate, held to its own fraction.
+        frames, seconds = _number(measures, "frames"), _number(measures, "seconds")
+        hz, fraction = _trigger_hz(rig, device.name), limits["minRateFraction"]
+        camera = getattr(device.settings, "root", device.settings)  # a RigCamera holds its kind's entry
+        free = hz is None and isinstance(camera, PylonCamera)
+        if free:
+            hz, fraction = _free_running_hz(camera, rig_dir), limits["freeRunningRateFraction"]
         if not frames or not seconds or not hz:
-            return "no frames" if not frames else "no trigger frequency to judge by"
+            if not frames:
+                return "no frames"
+            if free:
+                return f"{device.name} runs free but {camera.pfs_path} gives no AcquisitionFrameRate to judge by"
+            return "no trigger frequency to judge by"
         rate = frames / seconds
-        need = limits["minRateFraction"] * hz
+        need = fraction * hz
         return "" if rate >= need else f"{rate:.1f} frames/s, {need:.1f} needed"
     return f"no threshold for {device.kind}"
 
@@ -159,7 +186,7 @@ def judge(rig_yml: Path, raw: Path, thresholds: Path, rig_name: str, commit: str
     planned = plan(rig)
     devices = []
     for device in planned:
-        why = device_verdict(device, rows.get(device.name), limits.get(device.kind) or {}, rig, raw)
+        why = device_verdict(device, rows.get(device.name), limits.get(device.kind) or {}, rig, raw, Path(rig_yml).parent)
         devices.append({"device": device.name, "ok": not why, "why": why})
     for extra in sorted(set(rows) - {d.name for d in planned}):
         devices.append({"device": extra, "ok": False, "why": "checked, but rig.yml does not declare it"})

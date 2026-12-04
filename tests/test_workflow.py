@@ -135,6 +135,30 @@ def test_the_dome_s_display_is_a_launch_property():
     assert [p.get("Name") for p in inner[mapping].iter(W + "Property")] == ["DisplayDevice"]
 
 
+ZAPIT_CAMERA_VIEW = "OpenRigs.Opto.ZapitBonsai:ZapitCameraView.bonsai"
+
+
+def test_the_dome_opens_the_zapit_camera_with_lib_s_zapit_camera_view():
+    # rig.yml's camera: zapit: entry is a camera the check lists (Camera-Zapit); lib's ZapitCameraView opens it alone and
+    # taps it into DeviceTicks itself, so the preflight has no tap of its own. Top level, after PreflightChecks (whose
+    # DeviceTicks it feeds), before LiveView (which finds only subjects built before it), fed by and feeding nothing.
+    wf = lint.Workflow(ROOT, "dome.bonsai")
+    assert wf.text.count(f'Path="{ZAPIT_CAMERA_VIEW}"') == 1
+    assert not [e for e in wf.root.iter() if (e.get(XSI) or "").endswith(":PreflightTap")]
+    nodes, edges = _top(wf)
+    at = {n.get("Path") or n.findtext(W + "Name"): i for i, n in enumerate(nodes)}
+    view = at[ZAPIT_CAMERA_VIEW]
+    assert at[lint.PREFLIGHT_CHECKS] < view < at["LiveView"]
+    assert not [e for e in edges if view in e[:2]]
+    # The preflight neither opens the camera for a task nor reads or declares any of its subjects.
+    assert "ConnectForTaskZapitDaq" not in wf.text
+    assert not [n for n in wf.root.iter(W + "Expression") if (n.findtext(W + "Name") or "").startswith(("Camera-Zapit", "Zapit"))]
+
+
+def test_the_box_has_no_zapit_camera():
+    assert ZAPIT_CAMERA_VIEW not in lint.Workflow(ROOT, "bbox.bonsai").text
+
+
 def test_the_microphone_s_first_2_s_from_go_are_written_beside_raw_file():
     # The judge reads <RawFile stem>-Microphone-UltraMic.wav (judge.burst_path); lib-open-rigs PR #36's names.
     wf = lint.Workflow(ROOT, "dome.bonsai")

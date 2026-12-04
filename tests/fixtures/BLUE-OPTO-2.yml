@@ -77,23 +77,31 @@ licketySplit:
 
 camera:
   face:
+    discriminatorType: SpinnakerCamera   # a FLIR camera, opened through Spinnaker
     serialNumber: "25366326"
     exposureUs: 19000    # microseconds
     gainDb: 0
     binning: 1
     pixelFormat: Mono8     # stated: left out, a camera keeps the format stored on it
   pupil:
+    discriminatorType: SpinnakerCamera   # a FLIR camera, opened through Spinnaker
     serialNumber: "25366328"
     exposureUs: 19000    # microseconds
     gainDb: 0
     binning: 1
     pixelFormat: Mono8     # stated: left out, a camera keeps the format stored on it
   body:
+    discriminatorType: SpinnakerCamera   # a FLIR camera, opened through Spinnaker
     serialNumber: "25366318"
     exposureUs: 19000    # microseconds
     gainDb: 0
     binning: 1
     pixelFormat: Mono8     # stated: left out, a camera keeps the format stored on it
+  zapit:
+    discriminatorType: PylonCamera   # the Zapit camera, a Basler opened through Pylon from its .pfs; Camera-Zapit in the data
+    serialNumber: "24876055"
+    pfsPath: calibration/Zapit-Experiment.pfs   # free running at its AcquisitionFrameRate (TriggerMode Off): no wiring line names Camera-Zapit
+    recordingWhiteCounts: 128   # the mp4's white, in 12-bit counts, fixed for every frame
 
 # Every camera's video is encoded on the NVIDIA GPU (RTX 5060).
 videoEncoder:
@@ -133,6 +141,24 @@ speakerArray:
       channel: 2
       filter: calibration/speaker-centre.json
 
+zapit:
+  # Zapit-Bonsai (ZapitDaq), from MATLAB Zapit's live settings on this PC
+  device: Dev1
+  galvoXChannel: ao0
+  galvoYChannel: ao1
+  laserChannel: ao2
+  ledChannel: ao3
+  photodiodeChannel: ai0
+  triggerChannel: PFI0
+  sampleRate: 100000
+  laserMinMaxMw: [0.0, 50.1]
+  laserMinMaxControlVolts: [-0.5, 5.0]
+  ceilingMw: 30
+  micronsPerPixel: 19.3
+  voltsPerPixel: 0.001
+  blankingTimesMs: [0.3, -0.12, 0.25]
+  camera: Camera-Zapit          # the camera entry Zapit uses (camera: zapit:)
+  viewWhiteMargin: 1.0          # the live view at 100% is exactly the recording
 
 # Default absolute stage position at session start (steps)
 lickSpoutDefaultPosition:   # mean of the two-spout mice on this rig
