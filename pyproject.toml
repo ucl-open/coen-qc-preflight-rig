@@ -21,7 +21,7 @@ coen-qc-preflight-rig = "coen_qc_preflight_rig.cli:main"
 dev = ["pytest"]
 
 [tool.uv.sources]
-open-rigs = {git = "https://github.com/Coen-Lab/lib-open-rigs", rev = "4879cc342022ed1d610ea32035f5c605be790f3c"}
+open-rigs = {git = "https://github.com/Coen-Lab/lib-open-rigs", rev = "2f1d1d2c1e85edf547ad4df92f39d3885ee99d95"}
 
 [tool.ruff]
 line-length = 120
