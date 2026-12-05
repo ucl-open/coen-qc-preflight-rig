@@ -7,7 +7,6 @@ History is in `git log`.
 - Run the bbox preflight on a rig: it has not run on one since the rig lists (16 Nov 2026). The dome preflight has not run headless (a dome run opens the projector full screen).
 - A dome stop can be held in BonVision's teardown (`ReplaySubject<OpenTK.Matrix4>` Unsubscribe under the draw chain, GREEN-DOME-2, 15 Nov 2026); `EndAfterStop` ends Bonsai 2 s after the stop meanwhile. Wants full stacks of a held stop (`GraceSeconds` 0 in a scratch copy).
 - Thresholds set on a rig.
-- Waits for the release carrying the camera entry (lib-open-rigs `zapit-camera-entry`: `PylonCamera`, `ZapitCameraView` with its tap, `open_rigs.rigs.pfs`): the pinned packages and open-rigs lack them, so the dome check fails to build and the judge to import until the release's update-workflows run moves `.bonsai\Bonsai.config`, `local_packages` and the open-rigs pin on main; then merge main into this branch, rerun `.bonsai\Setup.ps1`, `scripts\check-workflow.ps1` and pytest, and merge it. Never merge it before.
 
 ## Decided
 
