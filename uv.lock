@@ -30,8 +30,8 @@ name = "coen-qc-preflight-rig"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "coen-rigs" },
     { name = "numpy" },
-    { name = "open-rigs" },
     { name = "pyyaml" },
 ]
 
@@ -42,13 +42,41 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "coen-rigs", url = "https://github.com/Coen-Lab/lib-coen-rigs/releases/download/v1.0.0/coen_rigs-1.0.0-py3-none-any.whl" },
     { name = "numpy" },
-    { name = "open-rigs", git = "https://github.com/Coen-Lab/lib-open-rigs?rev=11dd53e20230bba9aa91a10d3ad92a4f49957e02" },
     { name = "pyyaml" },
 ]
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest" }]
+
+[[package]]
+name = "coen-rigs"
+version = "1.0.0"
+source = { url = "https://github.com/Coen-Lab/lib-coen-rigs/releases/download/v1.0.0/coen_rigs-1.0.0-py3-none-any.whl" }
+dependencies = [
+    { name = "jsonschema" },
+    { name = "pydantic" },
+    { name = "pydantic-yaml" },
+    { name = "pyyaml" },
+    { name = "swc-aeon" },
+]
+wheels = [
+    { url = "https://github.com/Coen-Lab/lib-coen-rigs/releases/download/v1.0.0/coen_rigs-1.0.0-py3-none-any.whl", hash = "sha256:ea11b068ebc27fcffef49b9c12add42b5e79aeef5f750abc37ff0bc011da4001" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "jsonschema", specifier = ">=4.26.0" },
+    { name = "numpy", marker = "extra == 'zapit'", specifier = ">=1.26" },
+    { name = "opencv-python", marker = "extra == 'zapit'", specifier = ">=4.9" },
+    { name = "pydantic", specifier = ">=2.12.3" },
+    { name = "pydantic-yaml", specifier = ">=1.6.0" },
+    { name = "pyyaml", specifier = ">=6" },
+    { name = "scipy", marker = "extra == 'zapit'", specifier = ">=1.11" },
+    { name = "swc-aeon", specifier = ">=0.2.0" },
+]
+provides-extras = ["zapit"]
 
 [[package]]
 name = "colorama"
@@ -256,18 +284,6 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/8a/90/0ac3bc947217e66dec77e7cbc6a1979d1af70b6461b82f620d3bccd5e4c8/numpy-2.4.6-cp313-cp313t-win32.whl", hash = "sha256:29a287e0cf63ff528da061de6b9f64a4618da591ca1046aafc54062e40ca7eab", size = 6084971, upload-time = "2026-05-18T23:35:29.387Z" },
     { url = "https://files.pythonhosted.org/packages/77/71/5673e351671a1d2bd6063b91b44f70c0affea7d1516fa7a6572941ba4aa1/numpy-2.4.6-cp313-cp313t-win_amd64.whl", hash = "sha256:25c692919ac5a01f170a3bfcd62d745b24fd095c353d50812637d6fcab442e75", size = 12458532, upload-time = "2026-05-18T23:35:32.175Z" },
     { url = "https://files.pythonhosted.org/packages/3f/88/19d3503c5046e688f049274b27a3ef3d771152fa80d3ba3d01a3dff61abe/numpy-2.4.6-cp313-cp313t-win_arm64.whl", hash = "sha256:1e978ec1e8bd0e0e4de6bb75de9d30cbb74db6b6a2bb727618613703ca0167dd", size = 10291881, upload-time = "2026-05-18T23:35:35.465Z" },
-]
-
-[[package]]
-name = "open-rigs"
-version = "0.0.0"
-source = { git = "https://github.com/Coen-Lab/lib-open-rigs?rev=11dd53e20230bba9aa91a10d3ad92a4f49957e02#11dd53e20230bba9aa91a10d3ad92a4f49957e02" }
-dependencies = [
-    { name = "jsonschema" },
-    { name = "pydantic" },
-    { name = "pydantic-yaml" },
-    { name = "pyyaml" },
-    { name = "swc-aeon" },
 ]
 
 [[package]]

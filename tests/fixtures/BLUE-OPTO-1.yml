@@ -1,5 +1,5 @@
-# yaml-language-server: $schema=https://raw.githubusercontent.com/Coen-Lab/lib-open-rigs/main/src/open_rigs/schemas/lab_rig.json
-# BLUE-OPTO-1, in the lab rig model (lib-open-rigs open_rigs.rigs.lab_rig, laid out as its rig-template.yml).
+# yaml-language-server: $schema=https://raw.githubusercontent.com/Coen-Lab/lib-coen-rigs/main/src/coen_rigs/schemas/lab_rig.json
+# BLUE-OPTO-1, in the lab rig model (lib-coen-rigs coen_rigs.rigs.lab_rig, laid out as its rig-template.yml).
 # usbSerials from app-rig-setup's hardware scan.
 # Production (ActiveExperiments) does not read this file.
 #

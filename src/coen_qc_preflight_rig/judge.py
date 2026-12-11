@@ -22,9 +22,9 @@ import yaml
 from coen_qc_preflight_rig import microphone
 from coen_qc_preflight_rig.plan import Planned, plan
 from coen_qc_preflight_rig.rig import load
-from open_rigs.components.video import PylonCamera
-from open_rigs.rigs import pfs
-from open_rigs.rigs.lab_rig import LabRig
+from coen_rigs.components.video import PylonCamera
+from coen_rigs.rigs import pfs
+from coen_rigs.rigs.lab_rig import LabRig
 
 
 def read_raw(path: Path) -> dict[str, dict[str, tuple[str, str]]]:
@@ -50,7 +50,7 @@ def _speakers(device: Planned) -> list[str]:
 
 def _trigger_hz(rig: LabRig, camera: str) -> float | None:
     """The frame rate `camera` should run at: the frequency of the board trigger whose wiring line (CameraTrigger, DO0
-    or DO1) names it in targets, as OpenRigs.Devices CameraTrigger finds it at Start."""
+    or DO1) names it in targets, as CoenRigs.Devices CameraTrigger finds it at Start."""
     for board in rig.behavior_board.values():
         trigger = board.camera_trigger_controller
         for output, field in enumerate(("do0", "do1")):

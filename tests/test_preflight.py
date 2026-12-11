@@ -5,7 +5,7 @@ from pathlib import Path
 import pydantic
 import pytest
 import yaml
-from open_rigs.components import Microphone
+from coen_rigs.components import Microphone
 
 from coen_qc_preflight_rig import judge, plan, rig
 
@@ -26,7 +26,7 @@ def test_a_dome_plans_every_device(name):
 
 @pytest.mark.parametrize("name", DOMES + BBOXES)
 def test_a_fixture_is_a_valid_lab_rig(name):
-    from open_rigs.rigs.lab_rig import LabRig
+    from coen_rigs.rigs.lab_rig import LabRig
 
     LabRig.model_validate(yaml.safe_load((FIXTURES / f"{name}.yml").read_text(encoding="utf-8")))
 
@@ -95,7 +95,7 @@ def test_a_slow_camera_fails(tmp_path):
 
 
 def test_a_camera_is_judged_by_the_trigger_its_wiring_line_names(tmp_path):
-    # A camera on DO1 runs at trigger1Frequency (OpenRigs.Devices CameraTrigger), not the board's trigger0Frequency.
+    # A camera on DO1 runs at trigger1Frequency (CoenRigs.Devices CameraTrigger), not the board's trigger0Frequency.
     data = yaml.safe_load((FIXTURES / "BBOX-1.yml").read_text(encoding="utf-8"))
     board = data["behaviorBoard"]["main"]
     board["wiring"] = {"DO1": {"device": "CameraTrigger", "targets": ["Camera-Overhead"]}}
@@ -261,7 +261,7 @@ def test_check_commit_ignores_a_csproj_bump(tmp_path):
     assert made and judge.check_commit(tmp_path) == made
 
 
-# The microphone (lib-open-rigs PR #36's Microphone-UltraMic): judged on its own until the lib pin includes it in plan().
+# The microphone (lib-coen-rigs PR #36's Microphone-UltraMic): judged on its own until the lib pin includes it in plan().
 ULTRAMIC = plan.Planned("microphone", "ultraMic",
                         Microphone(deviceName="Microphone (UltraMic 192K 16 bi", sampleRate=192000, bufferLengthMs=100))
 MIC_LIMITS = yaml.safe_load(THRESHOLDS.read_text(encoding="utf-8"))["microphone"]

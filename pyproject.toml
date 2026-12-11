@@ -9,7 +9,7 @@ license = "MIT"
 requires-python = ">=3.13, <3.14"
 version = "0.1.0"
 dependencies = [
-  "open-rigs",
+  "coen-rigs",
   "numpy",
   "pyyaml",
 ]
@@ -21,7 +21,7 @@ coen-qc-preflight-rig = "coen_qc_preflight_rig.cli:main"
 dev = ["pytest"]
 
 [tool.uv.sources]
-open-rigs = {git = "https://github.com/Coen-Lab/lib-open-rigs", rev = "11dd53e20230bba9aa91a10d3ad92a4f49957e02"}
+coen-rigs = { url = "https://github.com/Coen-Lab/lib-coen-rigs/releases/download/v1.0.0/coen_rigs-1.0.0-py3-none-any.whl" }
 
 [tool.ruff]
 line-length = 120

@@ -14,7 +14,7 @@ History is in `git log`.
 - One workflow per rig kind on its rig list, no device opened by hand (Pip, 16 Nov 2026): `src\dome.bonsai` (`DomeHardware`, `config\task-dome.yml`) and `src\bbox.bonsai` (`BBoxHardware`, `config\task-bbox.yml`).
 - Pulse and Reset are lib's `ManualPulses`; the spouts move by the lick spout stage's own commands.
 - Speakers: evidence plus person (Pip, 15 Nov 2026): each test sound sent to the mixer is counted, then the person confirms.
-- The raw rows go through OpenRigs.Logging's `CsvWriter`.
+- The raw rows go through CoenRigs.Logging's `CsvWriter`.
 - `.bonsai\Setup.ps1` is the same in every task repo: each repo needs its own bootstrap.
 
 ## Not recommended

@@ -1,8 +1,8 @@
-"""Which devices a rig's check covers: one per keyed entry in rig.yml, named as lib-open-rigs names it."""
+"""Which devices a rig's check covers: one per keyed entry in rig.yml, named as lib-coen-rigs names it."""
 
 from dataclasses import dataclass
 
-from open_rigs.rigs.lab_rig import PREFLIGHT_DEVICE_KINDS, PREFLIGHT_SINGLE_SECTIONS, LabRig
+from coen_rigs.rigs.lab_rig import PREFLIGHT_DEVICE_KINDS, PREFLIGHT_SINGLE_SECTIONS, LabRig
 
 # rig.yml key to LabRig attribute.
 _FIELDS = {
@@ -11,7 +11,7 @@ _FIELDS = {
     "stepperDriver": "stepper_driver",
     "licketySplit": "lickety_split",
     "camera": "camera",
-    "microphone": "microphone",  # a preflight kind from lib-open-rigs' OpenRigs.Devices .93 (PR #36)
+    "microphone": "microphone",  # a preflight kind from lib-coen-rigs' CoenRigs.Devices .93 (PR #36)
     "speakerArray": "speaker_array",
     "projector": "projector",
 }
@@ -25,7 +25,7 @@ class Planned:
 
     @property
     def name(self) -> str:
-        """Camera-Body, as lib-open-rigs' RigDevices names it; SpeakerArray for a single section."""
+        """Camera-Body, as lib-coen-rigs' RigDevices names it; SpeakerArray for a single section."""
         pascal = lambda s: s[:1].upper() + s[1:]  # noqa: E731
         return pascal(self.kind) + ("-" + pascal(self.instance) if self.instance else "")
 

@@ -6,10 +6,10 @@ using System.Linq;
 using System.Reactive.Disposables;
 using System.Reactive.Linq;
 using Bonsai;
-using OpenRigs.Devices;
-using OpenRigs.Devices.Rigs;
+using CoenRigs.Devices;
+using CoenRigs.Rigs;
 
-// What only the preflight does, beside the lab's pieces (the rig list) and its check (OpenRigs.Devices PreflightChecks):
+// What only the preflight does, beside the lab's pieces (the rig list) and its check (CoenRigs.Devices PreflightChecks):
 // never a device opened here (Pip, 16 Nov 2026): the speakers' test sounds counted. C# 5: no interpolation, no ?. and no property initialisers. Bonsai measures: nothing here judges a device; coen_qc_preflight_rig.judge does.
 
 static class Preflight

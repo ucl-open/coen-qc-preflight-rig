@@ -1,13 +1,13 @@
-"""Each rig kind's preflight against the lab's rules for a workflow's hardware (open_rigs.rigs.workflow_lint): the domes'
+"""Each rig kind's preflight against the lab's rules for a workflow's hardware (coen_rigs.rigs.workflow_lint): the domes'
 (src\\dome.bonsai, DomeHardware) and the behaviour boxes' (src\\bbox.bonsai, BBoxHardware), each its rig list, the lab's
-check (OpenRigs.Devices PreflightChecks) and its task file, never a device opened by hand (Pip, 16 Nov 2026)."""
+check (CoenRigs.Devices PreflightChecks) and its task file, never a device opened by hand (Pip, 16 Nov 2026)."""
 
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
 import yaml
-from open_rigs.rigs import workflow_lint as lint
+from coen_rigs.rigs import workflow_lint as lint
 
 ROOT = Path(__file__).parents[1]
 W, XSI = lint.W, lint.XSI
@@ -20,10 +20,10 @@ KINDS = {
 }
 # The rig lists and their taps as include paths, written whole so the move to lib-coen-rigs moves them by its table.
 RIG_LIST_PATHS = {
-    "DomeHardware": "OpenRigs.Devices:DomeHardware.bonsai",
-    "DomeHardwareTaps": "OpenRigs.Devices:DomeHardwareTaps.bonsai",
-    "BBoxHardware": "OpenRigs.Devices:BBoxHardware.bonsai",
-    "BBoxHardwareTaps": "OpenRigs.Devices:BBoxHardwareTaps.bonsai",
+    "DomeHardware": "CoenRigs.Blocks:DomeHardware.bonsai",
+    "DomeHardwareTaps": "CoenRigs.Blocks:DomeHardwareTaps.bonsai",
+    "BBoxHardware": "CoenRigs.Blocks:BBoxHardware.bonsai",
+    "BBoxHardwareTaps": "CoenRigs.Blocks:BBoxHardwareTaps.bonsai",
 }
 
 
@@ -42,7 +42,7 @@ def test_the_hardware_is_the_rig_kind_s_list(wf):
 def test_no_device_is_opened_by_hand(wf):
     # The pieces open every device (Pip, 16 Nov 2026); the preflight's own C# only writes into their Commands subjects.
     assert lint.hand_opened_devices(wf) == []
-    assert 'Path="OpenRigs.Audio:SpeakerMixer.bonsai"' not in wf.text  # the rig list's mixer, never a second
+    assert 'Path="CoenRigs.Audio:SpeakerMixer.bonsai"' not in wf.text  # the rig list's mixer, never a second
 
 
 def test_every_device_is_counted_by_the_rig_list_s_taps(wf):
@@ -72,7 +72,7 @@ def test_its_task_file_is_the_rig_kind_s(wf):
 
 def test_a_stop_ends_headless_bonsai_even_when_its_teardown_is_held_up(wf):
     # GREEN-DOME-2, 15 Nov 2026: End Testing's stop at the speaker question left Bonsai running until the agent's kill
-    # 30 s later. OpenRigs.Control's EndAfterStop ends it 2 s after the stop, a source of its own.
+    # 30 s later. CoenRigs.Control's EndAfterStop ends it 2 s after the stop, a source of its own.
     assert wf.text.count("orcl:EndAfterStop") == 1 and "<orcl:GraceSeconds>2</orcl:GraceSeconds>" in wf.text
 
 
@@ -127,7 +127,7 @@ def test_pulse_and_reset_are_the_board_piece_s(wf):
     # PulseCommandsTests), so neither preflight writes board registers by hand.
     nodes, _ = _top(wf)
     (hardware,) = [n for n in nodes if n.findtext(W + "Name") == "Hardware"]
-    assert ET.tostring(hardware, encoding="unicode").count('Path="OpenRigs.Devices:ManualPulses.bonsai"') == 1
+    assert ET.tostring(hardware, encoding="unicode").count('Path="CoenRigs.Devices:ManualPulses.bonsai"') == 1
 
 def test_the_dome_s_display_is_a_launch_property():
     # DisplayDevice from the launch, mapped down to DomeHardware, as in the dome tasks and the projector calibration.
@@ -137,12 +137,12 @@ def test_the_dome_s_display_is_a_launch_property():
     (top,) = [a for a, b, _ in edges if b == hardware]
     assert [p.get("Name") for p in nodes[top].iter(W + "Property")] == ["DisplayDevice"]
     inner, inner_edges = lint.nodes_and_edges(nodes[hardware].find(W + "Workflow"))
-    (dome,) = [i for i, n in enumerate(inner) if n.get("Path") == "OpenRigs.Devices:DomeHardware.bonsai"]
+    (dome,) = [i for i, n in enumerate(inner) if n.get("Path") == "CoenRigs.Blocks:DomeHardware.bonsai"]
     (mapping,) = [a for a, b, _ in inner_edges if b == dome]
     assert [p.get("Name") for p in inner[mapping].iter(W + "Property")] == ["DisplayDevice"]
 
 
-ZAPIT_CAMERA_VIEW = "OpenRigs.Opto.ZapitBonsai:ZapitCameraView.bonsai"
+ZAPIT_CAMERA_VIEW = "CoenRigs.Zapit:ZapitCameraView.bonsai"
 
 
 def test_the_dome_opens_the_zapit_camera_with_lib_s_zapit_camera_view():
@@ -167,7 +167,7 @@ def test_the_box_has_no_zapit_camera():
 
 
 def test_the_microphone_s_first_2_s_from_go_are_written_beside_raw_file():
-    # The judge reads <RawFile stem>-Microphone-UltraMic.wav (judge.burst_path); lib-open-rigs PR #36's names.
+    # The judge reads <RawFile stem>-Microphone-UltraMic.wav (judge.burst_path); lib-coen-rigs PR #36's names.
     wf = lint.Workflow(ROOT, "dome.bonsai")
     group = next(e for e in wf.root.iter(W + "Expression") if e.findtext(W + "Name") == "MicrophoneBurst")
     nodes, edges = lint.nodes_and_edges(group.find(W + "Workflow"))

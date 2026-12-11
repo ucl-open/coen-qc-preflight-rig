@@ -1,6 +1,6 @@
 """Every rig's rig.yml, read by the lab rig model every lab workflow reads it with.
 
-lib-open-rigs' `open_rigs.rigs.lab_rig.LabRig` (in Bonsai, `OpenRigs.Devices:ReadLabRig.bonsai`): each device
+lib-coen-rigs' `coen_rigs.rigs.lab_rig.LabRig` (in Bonsai, `CoenRigs.Rigs:ReadLabRig.bonsai`): each device
 kind is a group of named entries and defaults to none, each single section is optional, so a dome's file and a
 bbox's both load; a key the model lacks is refused, as every workflow refuses it at Start.
 """
@@ -8,7 +8,7 @@ bbox's both load; a key the model lacks is refused, as every workflow refuses it
 from pathlib import Path
 
 import yaml
-from open_rigs.rigs.lab_rig import LabRig
+from coen_rigs.rigs.lab_rig import LabRig
 
 def load(path: Path) -> LabRig:
     """The rig.yml at path; raises pydantic's ValidationError naming the key when a declared device is wrong."""
