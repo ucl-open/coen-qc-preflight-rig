@@ -122,6 +122,7 @@ speakerArray:
   unusedChannels: [30]      # not connected
   penaltySound: ../shared/sounds/penalty_tone.wav
   backgroundNoise: ../shared/sounds/background_noise.wav   # the lab's one background noise (RigConfigs\shared, kept from the server's config\shared)
+  backgroundNoiseLevelDbfs: -50   # dBFS RMS of the file before equalisation, every task
   # Position is relative to the subject: azimuth 0 = straight ahead, positive to the right.
   speakers:
     left:
