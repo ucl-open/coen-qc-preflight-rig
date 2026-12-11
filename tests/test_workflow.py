@@ -18,6 +18,13 @@ KINDS = {
     "dome.bonsai": ("DomeHardware", DOME, "task-dome.yml"),
     "bbox.bonsai": ("BBoxHardware", ["BehaviorBoard-Main", "Camera-Overhead"], "task-bbox.yml"),
 }
+# The rig lists and their taps as include paths, written whole so the move to lib-coen-rigs moves them by its table.
+RIG_LIST_PATHS = {
+    "DomeHardware": "OpenRigs.Devices:DomeHardware.bonsai",
+    "DomeHardwareTaps": "OpenRigs.Devices:DomeHardwareTaps.bonsai",
+    "BBoxHardware": "OpenRigs.Devices:BBoxHardware.bonsai",
+    "BBoxHardwareTaps": "OpenRigs.Devices:BBoxHardwareTaps.bonsai",
+}
 
 
 @pytest.fixture(params=KINDS, scope="module")
@@ -28,7 +35,7 @@ def wf(request):
 def test_the_hardware_is_the_rig_kind_s_list(wf):
     rig_list, devices, _ = KINDS[wf.file]
     assert lint.hardware_problems(wf) == []
-    assert f'Path="{lint.DEVICES}{rig_list}.bonsai"' in wf.text
+    assert f'Path="{RIG_LIST_PATHS[rig_list]}"' in wf.text
     assert [name for name, _ in lint.required_devices(wf)] == devices
 
 
@@ -42,7 +49,7 @@ def test_every_device_is_counted_by_the_rig_list_s_taps(wf):
     # The rig list's taps include (DomeHardwareTaps, BBoxHardwareTaps) taps each piece's data, and the dome's
     # projector frames, into DeviceTicks.
     assert lint.preflight_tap_problems(wf) == []
-    assert f'Path="{lint.DEVICES}{KINDS[wf.file][0]}Taps.bonsai"' in wf.text
+    assert f'Path="{RIG_LIST_PATHS[KINDS[wf.file][0] + "Taps"]}"' in wf.text
 
 
 def test_the_check_is_the_lab_s_with_no_experiment_folder(wf):
@@ -94,7 +101,7 @@ def test_the_rig_list_is_in_a_hardware_group_as_in_every_task(wf):
     rig_list = KINDS[wf.file][0]
     nodes, _ = _top(wf)
     (hardware,) = [n for n in nodes if n.findtext(W + "Name") == "Hardware"]
-    assert f'Path="{lint.DEVICES}{rig_list}.bonsai"' in ET.tostring(hardware, encoding="unicode")
+    assert f'Path="{RIG_LIST_PATHS[rig_list]}"' in ET.tostring(hardware, encoding="unicode")
     assert not any(n.get("Path", "").endswith(f"{rig_list}.bonsai") for n in nodes)
 
 
