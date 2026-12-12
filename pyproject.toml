@@ -21,7 +21,7 @@ coen-qc-preflight-rig = "coen_qc_preflight_rig.cli:main"
 dev = ["pytest"]
 
 [tool.uv.sources]
-coen-rigs = { url = "https://github.com/Coen-Lab/lib-coen-rigs/releases/download/v1.1.0/coen_rigs-1.1.0-py3-none-any.whl" }
+coen-rigs = { url = "https://github.com/Coen-Lab/lib-coen-rigs/releases/download/v1.2.0/coen_rigs-1.2.0-py3-none-any.whl" }
 
 [tool.ruff]
 line-length = 120
