@@ -119,7 +119,7 @@ def test_a_device_rig_yml_does_not_declare_fails(tmp_path):
     assert record["devices"][-1]["why"] == "checked, but rig.yml does not declare it"
 
 
-PROJECTED = [("frames", "300"), ("seconds", "5"), ("person", "1")]
+PROJECTED = [("frames", "300"), ("seconds", "5")]
 MIC_ROWS = [("Microphone-UltraMic", "buffers", "50", ""), ("Microphone-UltraMic", "seconds", "5", "")]
 ULTRAMIC_YML = {"ultraMic": {"deviceName": "Microphone (UltraMic 192K 16 bi", "sampleRate": 192000, "bufferLengthMs": 100}}
 
@@ -168,15 +168,16 @@ def _dome(tmp_path, projection=PROJECTED, heard=(True, True, True), mic_rows=MIC
     return out if record else {d["device"]: d["why"] for d in out["devices"] if not d["ok"]}
 
 
-def test_a_section_a_person_confirms(tmp_path):
-    assert _dome(tmp_path, [("frames", "300"), ("seconds", "5"), ("person", "0")]) == \
-        {"Projector": "not confirmed by the person"}
-    assert _dome(tmp_path) == {}
+def test_the_projector_passes_on_its_frames_and_timing_with_no_person_asked(tmp_path):
+    # Pip, 13 Dec 2026: the photodiode seeing the square shows the picture reaches the screen; no person row.
+    record = _dome(tmp_path, record=True)
+    projector = next(d for d in record["devices"] if d["device"] == "Projector")
+    assert projector["ok"] and set(projector["timing"]) == {"display", "bonsai", "photodiode", "light"}
+    assert "personConfirms" not in yaml.safe_load(THRESHOLDS.read_text(encoding="utf-8"))["projector"]
 
 
-def test_a_slow_projector_fails_whatever_the_person_says(tmp_path):
-    assert _dome(tmp_path, [("frames", "50"), ("seconds", "5"), ("person", "1")]) == \
-        {"Projector": "10.0 frames/s drawn, 55 needed"}
+def test_a_slow_projector_fails(tmp_path):
+    assert _dome(tmp_path, [("frames", "50"), ("seconds", "5")]) == {"Projector": "10.0 frames/s drawn, 55 needed"}
 
 
 def _speakers_of(record):

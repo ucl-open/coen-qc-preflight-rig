@@ -3,12 +3,12 @@
 The workflow writes one row per measurement, `device,measure,value,detail`: a device that failed to open
 writes `error` with the message; a Harp board `messages` and `seconds`; a camera `frames` and `seconds`;
 a microphone `buffers` and `seconds`, with a burst of its audio beside the raw file (`<raw stem>-<device>.wav`);
-a section a person confirms `person` (1 yes, 0 no). A speaker array has no rows: the microphone's recording of its
+a projector `frames` and `seconds`. No person is asked anything (Pip, 13 Dec 2026). A speaker array has no rows: the microphone's recording of its
 bursts beside the raw file (`<raw stem>-SpeakerArray.wav`) is its report, judged by `speakers`. Every device rig.yml
 declares must report, and nothing else may: a missing or extra device fails the check, so a workflow that starts the
 wrong branches never passes. A projector is also held to its timing (`projector_timing`: the sync square
 read back through the photodiode) from the files beside the raw file, each layer its own line in its
-entry's `timing`.
+entry's `timing`: the photodiode seeing the square is what shows the picture reaches the screen.
 """
 
 import csv
@@ -184,15 +184,10 @@ def device_verdict(device: Planned, measures: dict | None, limits: dict, rig: La
         return "did not report"
     if "error" in measures:
         return measures["error"][1] or measures["error"][0] or "failed"
-    if "minFrameRate" in limits:  # frames drawn, as the projector's: judged before any person's word
+    if "minFrameRate" in limits:  # frames drawn, as the projector's; its timing lines then decide (add_timing)
         frames, seconds = _number(measures, "frames"), _number(measures, "seconds")
         rate = frames / seconds if frames and seconds else 0.0
-        if rate < limits["minFrameRate"]:
-            return f"{rate:.1f} frames/s drawn, {limits['minFrameRate']} needed"
-    if "personConfirms" in limits:
-        return "" if _number(measures, "person") == 1 else "not confirmed by the person"
-    if "minFrameRate" in limits:
-        return ""
+        return "" if rate >= limits["minFrameRate"] else f"{rate:.1f} frames/s drawn, {limits['minFrameRate']} needed"
     if "minBufferFraction" in limits:
         return _microphone(device, measures, limits, raw)
     if "minMessages" in limits:
