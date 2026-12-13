@@ -36,13 +36,15 @@ def colours():
 
 
 def recording(path, hz=240.0, latency_ms=18.0, per_cycle=1, light_hz=120.0, offset_ms=1.3, picture="every",
-              slip=None, seen=True, edges=None, jitter_ms=0.3, missed_vsyncs=(), pattern=THREE, seed=0):
+              slip=None, seen=True, edges=None, jitter_ms=0.3, missed_vsyncs=(), pattern=THREE, seed=0,
+              blind=(), inverted=False):
     """A ProjectorTiming file. Frames: frame k drawn on vsync slot n (one slot a frame, but `missed_vsyncs` skipped,
     the frame before held), stamped 2 ms before its vsync with `jitter_ms`; on screen `latency_ms` after its stamp.
     `picture`: "every" frame shown, or "half" (each even frame shown for two, a 120 Hz picture from a 240 Hz input).
     `slip`: ("drop", k) frame k never shown, or ("double", k) frame k shown twice, each later frame a slot late or
     early. The light: pulses each 1/light_hz from `offset_ms`, 1 a cycle at 0.4 ms or 3 (`pattern`), each only while
-    the square is white (always, when not `seen`)."""
+    the square is white (always, when not `seen`; for pulse j of each cycle in `blind`, as GREEN-DOME-1's third;
+    only while it is black when `inverted`, as GREEN-DOME-2's on 13 Dec 2026)."""
     rng = random.Random(seed)
     colour = colours()
     slots, n = [], 0
@@ -70,9 +72,9 @@ def recording(path, hz=240.0, latency_ms=18.0, per_cycle=1, light_hz=120.0, offs
     if edges is None:
         edges, m = [], 0
         while (t0 := GO + offset_ms / 1000 + m / light_hz) < vsync[-1] + 0.2:
-            for ms in ((0.4,) if per_cycle == 1 else pattern[m % 3]):
+            for j, ms in enumerate((0.4,) if per_cycle == 1 else pattern[m % 3]):
                 t = t0 + ms / 1000 * (120 / light_hz)
-                if not seen or white_at(t):
+                if not seen or j in blind or white_at(t) != inverted:
                     edges.append(round((t + rng.gauss(0, 50e-6)) / TICK) * TICK)
             m += 1
     rows = [("frame", t, c, k) for k, (t, c) in enumerate(zip(stamps, colour))]
@@ -292,3 +294,40 @@ def test_the_judge_puts_the_lines_on_the_projector_s_entry_and_fails_it(tmp_path
     assert set(projector["timing"]) == set(pt.KEYS)
     assert projector["why"].startswith("render to light: median ")
     assert all("timing" not in d for d in record["devices"] if d["device"] != "Projector")
+
+
+def test_a_pulse_lit_through_the_pattern_is_dropped_and_the_rest_pass(tmp_path):
+    # GREEN-DOME-1, 13 Dec 2026: 3 pulses a 120 Hz cycle, one lit throughout; counted, it held the match at 85%
+    lines = _lines(tmp_path, per_cycle=3, blind=(1,))
+    assert _failed(lines) == set(), lines
+    pd = lines["photodiode"]
+    assert pd["blindPulses"] == 3 and pd["pulsesPerPattern"] == 9 and pd["matched"] == pd["samples"]
+    assert pd["everyFrame"] and abs(lines["light"]["medianMs"] - 18) <= 1000 / 240 / 2 + 0.3
+
+
+def test_a_blind_pulse_hides_no_lost_frame(tmp_path):
+    lines = _lines(tmp_path, per_cycle=3, blind=(1,), slip=("drop", LEAD + 300))
+    assert _failed(lines) == {"photodiode"} and lines["photodiode"]["fault"] == "mismatch"
+
+
+def test_every_pulse_blind_still_sees_no_square(tmp_path):
+    lines = _lines(tmp_path, per_cycle=3, blind=(0, 1, 2))
+    assert _failed(lines) == {"photodiode"} and lines["photodiode"]["fault"] == "no square"
+    assert lines["photodiode"]["blindPulses"] == 9 and lines["light"]["ok"] is None
+
+
+def test_a_pulse_missed_now_and_then_on_every_phase_still_sees_no_square(tmp_path):
+    rng, out = random.Random(5), tmp_path / "full.csv"
+    recording(out, per_cycle=3, seen=False)
+    edges = [e for e in pt.rising_edges(pt.read(out).di, 0) if rng.random() > 0.02]
+    lines = _lines(tmp_path, per_cycle=3, edges=edges)
+    assert _failed(lines) == {"photodiode"} and lines["photodiode"]["fault"] == "no square"
+    assert "went dark at only" in lines["photodiode"]["why"]
+
+
+def test_no_light_on_white_says_so_and_names_the_sensor_s_position(tmp_path):
+    # GREEN-DOME-2, 13 Dec 2026: no pulses while the square was white, pulses only on black frames
+    lines = _lines(tmp_path, per_cycle=3, inverted=True)
+    pd = lines["photodiode"]
+    assert _failed(lines) == {"photodiode"} and pd["fault"] == "no light" and lines["light"]["ok"] is None
+    assert pd["why"].startswith("no light while the square was white") and "sits under the square" in pd["why"]
