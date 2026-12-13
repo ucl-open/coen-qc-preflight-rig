@@ -76,21 +76,79 @@ def test_a_stop_ends_headless_bonsai_even_when_its_teardown_is_held_up(wf):
     assert wf.text.count("orcl:EndAfterStop") == 1 and "<orcl:GraceSeconds>2</orcl:GraceSeconds>" in wf.text
 
 
-def test_each_speaker_s_test_sound_is_counted_into_the_check():
-    # Pip, 15 Nov 2026: evidence the speakers played. Each sound past the rig list's SpeakerMixer (MixerStimulusSounds)
-    # is counted per rig.yml speaker into PreflightChecks' SpeakerSounds; each speaker's sound at the lab's default level.
+def _group(wf, name):
+    group = next(e for e in wf.root.iter(W + "Expression") if e.findtext(W + "Name") == name)
+    return group, *lint.nodes_and_edges(group.find(W + "Workflow"))
+
+
+def _combinator(node) -> str:
+    return node.find(W + "Combinator").get(XSI) if node.find(W + "Combinator") is not None else ""
+
+
+def test_each_speaker_s_burst_is_sent_once_at_go_and_counted():
+    # Pip, 13 Dec 2026: the microphone decides, no person asked. Every speaker's sound goes to the mixer once at Go (no
+    # question, no Confirm); each sound past the rig list's SpeakerMixer (MixerStimulusSounds) is still counted per rig.yml
+    # speaker into PreflightChecks' SpeakerSounds, the live devices metric; each at the lab's default level.
     wf = lint.Workflow(ROOT, "dome.bonsai")
-    group = next(e for e in wf.root.iter(W + "Expression") if e.findtext(W + "Name") == "SpeakerTest")
-    nodes, edges = lint.nodes_and_edges(group.find(W + "Workflow"))
-    (count,) = [i for i, n in enumerate(nodes) if n.find(W + "Combinator") is not None and n.find(W + "Combinator").get(XSI) == "p1:CountSpeakerSounds"]
+    group, nodes, edges = _group(wf, "SpeakerTest")
+    (count,) = [i for i, n in enumerate(nodes) if _combinator(n) == "p1:CountSpeakerSounds"]
     fed = {label: nodes[a].findtext(W + "Name") for a, b, label in edges if b == count}
     assert fed == {"Source1": "MixerStimulusSounds", "Source2": "RigConfigs"}
     assert [nodes[b].findtext(W + "Name") for a, b, _ in edges if a == count] == ["SpeakerSounds"]
     text = ET.tostring(group, encoding="unicode")
-    # -30 dBFS RMS is measured outside the silent half (lib SoundLevel rule, Nov 2026): the tone plays 3.01 dB
-    # quieter than under the old whole-buffer RMS (Pip accepted), so the workflow value stays -30.
+    # -30 dBFS RMS is measured outside the silent part (lib SoundLevel rule, Nov 2026), so the workflow value stays -30.
     assert text.count(":SpeakerBuffer") == 1 and "LevelDbfs>-30<" in text
-    assert 'Prompt.StartsWith("SpeakerArray:")' in text and "Name>Confirms</" in text
+    assert "Prompt" not in text and "Confirms" not in text and "rx:Timer" not in text
+    (send,) = [i for i, n in enumerate(nodes) if n.findtext(W + "Name") == "StimulusSounds"]
+    (zip_,) = [i for i, n in enumerate(nodes) if _combinator(n) == "rx:Zip" and any(b == i and nodes[a].findtext(W + "Name") == "TestSounds" for a, b, _ in edges)]
+    (take,) = [a for a, b, label in edges if b == zip_ and label == "Source1"]
+    assert _combinator(nodes[take]) == "rx:Take" and nodes[take].findtext(".//" + "{clr-namespace:Bonsai.Reactive;assembly=Bonsai.Core}Count") == "1"
+    assert [nodes[a].findtext(W + "Name") for a, b, _ in edges if b == take] == ["ExperimentGo"]
+    assert send > zip_
+    assert "speakerArray" not in yaml.safe_load((ROOT / "config" / "task-dome.yml").read_text(encoding="utf-8"))["questions"]
+
+
+def test_the_slots_are_the_judge_s():
+    # The judge's schedule (coen_qc_preflight_rig.speakers) is SpeakerTest's: a BURST_MS tone at TONE_HZ, then the rest of
+    # the slot silent, at 48 kHz.
+    from coen_qc_preflight_rig import speakers
+
+    _, nodes, _ = _group(lint.Workflow(ROOT, "dome.bonsai"), "SpeakerTest")
+    dsp = "{clr-namespace:Bonsai.Dsp;assembly=Bonsai.Dsp}"
+    tone, silence = [n for n in nodes if _combinator(n) == "dsp:FunctionGenerator"]
+    rate = int(tone.findtext(f".//{dsp}SampleRate"))
+    assert rate == int(silence.findtext(f".//{dsp}SampleRate")) == 48000
+    assert int(tone.findtext(f".//{dsp}BufferLength")) == speakers.BURST_MS * rate // 1000
+    assert int(silence.findtext(f".//{dsp}BufferLength")) == (speakers.SLOT_MS - speakers.BURST_MS) * rate // 1000
+    assert float(tone.findtext(f".//{dsp}Frequency")) == speakers.TONE_HZ
+    assert (float(tone.findtext(f".//{dsp}Amplitude")), float(silence.findtext(f".//{dsp}Amplitude"))) == (1, 0)
+    limits = yaml.safe_load((ROOT / "config" / "thresholds.yml").read_text(encoding="utf-8"))["speakerArray"]
+    lo, hi = limits["bandHz"]
+    assert lo < speakers.TONE_HZ < hi
+    # A slot is never taken for the next, and the recording holds 31 speakers (a 32-channel card less its sync channel).
+    assert limits["maxLatencyMs"] + speakers.BURST_MS < speakers.SLOT_MS
+    assert speakers.needed_seconds(31) <= speakers.RECORD_SECONDS
+
+
+def test_the_microphone_s_recording_of_the_speakers_is_written_beside_raw_file():
+    # The judge reads <RawFile stem>-SpeakerArray.wav (judge.speaker_path): the microphone from Go, as long as the
+    # judge's RECORD_SECONDS, with RawFile mapped down from the launch property.
+    from coen_qc_preflight_rig import judge, speakers
+
+    wf = lint.Workflow(ROOT, "dome.bonsai")
+    group, nodes, edges = _group(wf, "SpeakerRecording")
+    names = [n.findtext(W + "Name") for n in nodes]
+    (writer,) = [i for i, n in enumerate(nodes) if _combinator(n) == "bau:AudioWriter"]
+    assert {label for a, b, label in edges if b == writer} == {"Source1", "Source2", "Source3"}
+    assert "Microphone-UltraMic.Data" in names and names.count("ExperimentGo") == 2
+    text = ET.tostring(group, encoding="unicode").replace("&quot;", '"')
+    assert 'it.Remove(it.LastIndexOf(".")) + "-SpeakerArray.wav"' in text
+    assert f"DueTime>PT{speakers.RECORD_SECONDS}S</" in text
+    top, top_edges = _top(wf)
+    at = [i for i, n in enumerate(top) if n.findtext(W + "Name") == "SpeakerRecording"]
+    (raw,) = [i for i, n in enumerate(top) if [p.get("Name") for p in n.iter(W + "Property")] == ["RawFile"]]
+    assert [(raw, at[0])] == [(a, b) for a, b, _ in top_edges if b in at]
+    assert judge.speaker_path(Path("C:/c/preflight/raw.csv")).name == "raw-SpeakerArray.wav"
 
 
 def _top(wf):

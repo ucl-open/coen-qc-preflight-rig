@@ -18,10 +18,11 @@ static class Preflight
 }
 
 /// <summary>
-/// The evidence that the speakers were played to (Pip, 15 Nov 2026: evidence plus person): each sound the mixer is
-/// sent (SpeakerMixer's MixerStimulusSounds, past its CheckMixerStarted, on its way to AppendBuffer) counted for every
-/// rig.yml speaker whose channel carries sound in it, one line on stderr each. Gives the counts at once with every
-/// speaker at 0, then after each sound; into PreflightChecks' SpeakerSounds.
+/// The speakers' bursts sent, for the live devices metric (whether each was heard is the judge's, from the microphone's
+/// recording; Pip, 13 Dec 2026): each sound the mixer is sent (SpeakerMixer's MixerStimulusSounds, past its
+/// CheckMixerStarted, on its way to AppendBuffer) counted for every rig.yml speaker whose channel carries sound in it,
+/// one line on stderr each. Gives the counts at once with every speaker at 0, then after each sound; into
+/// PreflightChecks' SpeakerSounds.
 /// </summary>
 [Combinator]
 [WorkflowElementCategory(ElementCategory.Combinator)]

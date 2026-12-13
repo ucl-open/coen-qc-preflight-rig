@@ -3,10 +3,10 @@
 The workflow writes one row per measurement, `device,measure,value,detail`: a device that failed to open
 writes `error` with the message; a Harp board `messages` and `seconds`; a camera `frames` and `seconds`;
 a microphone `buffers` and `seconds`, with a burst of its audio beside the raw file (`<raw stem>-<device>.wav`);
-a section a person confirms `person` (1 yes, 0 no); a speaker array also `sounds:<speaker>` for each rig.yml
-speaker, the test sounds the mixer was sent on its channel. Every device rig.yml declares must report, and
-nothing else may: a missing or extra device fails the check, so a workflow that starts the wrong
-branches never passes.
+a section a person confirms `person` (1 yes, 0 no). A speaker array has no rows: the microphone's recording of its
+bursts beside the raw file (`<raw stem>-SpeakerArray.wav`) is its report, judged by `speakers`. Every device rig.yml
+declares must report, and nothing else may: a missing or extra device fails the check, so a workflow that starts the
+wrong branches never passes.
 """
 
 import csv
@@ -19,7 +19,7 @@ from pathlib import Path
 
 import yaml
 
-from coen_qc_preflight_rig import microphone
+from coen_qc_preflight_rig import microphone, speakers
 from coen_qc_preflight_rig.plan import Planned, plan
 from coen_qc_preflight_rig.rig import load
 from coen_rigs.components.video import PylonCamera
@@ -41,11 +41,6 @@ def _number(measures: dict, key: str) -> float | None:
         return float(measures[key][0])
     except (KeyError, ValueError):
         return None
-
-
-def _speakers(device: Planned) -> list[str]:
-    """A speaker array's speakers, by their rig.yml names; none for any other device."""
-    return list(getattr(device.settings, "speakers", None) or {})
 
 
 def _trigger_hz(rig: LabRig, camera: str) -> float | None:
@@ -117,6 +112,68 @@ def _microphone(device: Planned, measures: dict, limits: dict, raw: Path | None)
     return ""
 
 
+def speaker_path(raw: Path) -> Path:
+    """Where the workflow writes the microphone's recording of the speakers' bursts (SpeakerRecording in src\\dome.bonsai)."""
+    return Path(raw).with_name(f"{Path(raw).stem}-SpeakerArray.wav")
+
+
+# The microphone's error when Windows lists no capture device at all (lib-coen-rigs MicrophoneCapture.FindDevice): what a
+# Remote Desktop session does to the rig's audio, the UltraMic with it.
+NO_CAPTURE = "WASAPI lists no capture device"
+REMOTE_HINT = "; a Remote Desktop session takes the rig's audio, its microphone with it: end it and check again"
+
+
+def speaker_verdict(device: Planned, planned: list[Planned], rows: dict, limits: dict, raw: Path) -> tuple[str, dict]:
+    """("", what was heard) when the microphone heard every rig.yml speaker's burst, else why not, naming each silent
+    speaker; never "silent" when there was no microphone to listen, which says why instead. What was heard: `heard`,
+    the count, and `speakers`, each {speaker, channel, heard, aboveFloorDb} in rig.yml's order, with `offsetMs` and
+    `floorDb` from the recording; a first burst later than maxLatencyMs fails with its delay, `offsetMs` and `floorDb`
+    kept and no speaker named."""
+    named = [(str(name), s.channel) for name, s in (device.settings.speakers or {}).items()]
+    mic = next((d for d in planned if d.kind == "microphone"), None)
+    if mic is None:
+        return "rig.yml has no microphone to hear the speakers with", {}
+    error = (rows.get(mic.name) or {}).get("error")
+    if error:
+        said = error[1] or error[0] or "failed"
+        return f"not heard: {mic.name} failed: {said}{REMOTE_HINT if NO_CAPTURE in said else ''}", {}
+    wav = speaker_path(raw)
+    if not wav.is_file():
+        return f"no recording of the bursts beside the raw rows: {mic.name} recorded nothing from Go", {}
+    age = (Path(raw).stat().st_mtime - wav.stat().st_mtime) / 60
+    if age > limits["maxRecordingAgeMinutes"]:
+        return (f"the bursts' recording is from an earlier run: {age:.0f} min older than the raw rows, "
+                f"{limits['maxRecordingAgeMinutes']} at most"), {}
+    try:
+        b = microphone.read(wav)
+    except (wave.Error, EOFError) as error:
+        return f"the bursts' recording is not 16-bit PCM: {error}", {}
+    if (b.channels, b.bits) != (1, 16):
+        return f"the bursts' recording is {b.channels} channel, {b.bits} bit; 1 channel, 16 bit needed", {}
+    band = tuple(limits["bandHz"])
+    heard = speakers.hear(b.samples, b.rate, len(named), band)
+    if heard is None:
+        need = speakers.needed_seconds(len(named))
+        return f"the bursts' recording is {b.samples.size / b.rate:.2f} s, {need:.2f} needed for {len(named)} speakers", {}
+    if heard.offset_ms > limits["maxLatencyMs"] and max(heard.above_db) >= limits["minAboveFloorDb"]:
+        # bursts heard, too late for their slots to be told from their neighbours': no speaker named. Nothing heard at
+        # any delay is said below as every speaker silent, the room's level with it.
+        return (f"Sound Delay {heard.offset_ms:.0f} ms, Over {limits['maxLatencyMs']:g} ms",
+                {"offsetMs": heard.offset_ms, "floorDb": round(heard.floor_db, 1)})
+    each = [{"speaker": name, "channel": channel, "heard": above >= limits["minAboveFloorDb"], "aboveFloorDb": round(above, 1)}
+            for (name, channel), above in zip(named, heard.above_db)]
+    found = {"heard": sum(s["heard"] for s in each), "speakers": each, "offsetMs": heard.offset_ms,
+             "floorDb": round(heard.floor_db, 1)}
+    silent = [f"{s['speaker']} (channel {s['channel']})" for s in each if not s["heard"]]
+    if not silent:
+        return "", found
+    why = f"{found['heard']} of {len(named)} speakers heard; silent: {', '.join(silent)}"
+    if not found["heard"]:  # nothing over the room: say how loud the room was
+        why += (f" ({band[0] / 1000:g}-{band[1] / 1000:g} kHz never {limits['minAboveFloorDb']} dB over the room's "
+                f"{heard.floor_db:.0f} dB)")
+    return why, found
+
+
 def device_verdict(device: Planned, measures: dict | None, limits: dict, rig: LabRig, raw: Path | None = None,
                    rig_dir: Path | None = None) -> str:
     """"" when the device passed, else why not, as a sentence fragment. raw: the raw rows, beside a microphone's burst;
@@ -130,11 +187,6 @@ def device_verdict(device: Planned, measures: dict | None, limits: dict, rig: La
         rate = frames / seconds if frames and seconds else 0.0
         if rate < limits["minFrameRate"]:
             return f"{rate:.1f} frames/s drawn, {limits['minFrameRate']} needed"
-    if "minSounds" in limits:  # the test sounds the mixer was sent: judged before any person's word (Pip, 15 Nov 2026)
-        short = [f"{name} {_number(measures, f'sounds:{name}') or 0:g}" for name in _speakers(device)
-                 if (_number(measures, f"sounds:{name}") or 0) < limits["minSounds"]]
-        if short:
-            return f"test sounds sent to the mixer: {', '.join(short)}, {limits['minSounds']} each needed"
     if "personConfirms" in limits:
         return "" if _number(measures, "person") == 1 else "not confirmed by the person"
     if "minFrameRate" in limits:
@@ -186,8 +238,12 @@ def judge(rig_yml: Path, raw: Path, thresholds: Path, rig_name: str, commit: str
     planned = plan(rig)
     devices = []
     for device in planned:
-        why = device_verdict(device, rows.get(device.name), limits.get(device.kind) or {}, rig, raw, Path(rig_yml).parent)
-        devices.append({"device": device.name, "ok": not why, "why": why})
+        found = {}
+        if device.kind == "speakerArray":  # heard by the microphone, its bursts' recording its report
+            why, found = speaker_verdict(device, planned, rows, limits.get(device.kind) or {}, raw)
+        else:
+            why = device_verdict(device, rows.get(device.name), limits.get(device.kind) or {}, rig, raw, Path(rig_yml).parent)
+        devices.append({"device": device.name, "ok": not why, "why": why, **found})
     for extra in sorted(set(rows) - {d.name for d in planned}):
         devices.append({"device": extra, "ok": False, "why": "checked, but rig.yml does not declare it"})
     return {

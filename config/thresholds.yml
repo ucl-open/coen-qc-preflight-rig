@@ -7,7 +7,14 @@ licketySplit: { minMessages: 1 }
 # camera: frames per second over the frequency of the trigger whose wiring line (CameraTrigger) names the camera; a
 # PylonCamera no line names runs free, held to freeRunningRateFraction of its pfsPath's AcquisitionFrameRate.
 camera: { minRateFraction: 0.98, freeRunningRateFraction: 0.90 }
-speakerArray: { minSounds: 1, personConfirms: true }  # test sounds the mixer was sent for each rig.yml speaker, judged first; then asked at the end: each speaker played it (SpeakerMixer, lib default level)
+# speakerArray: heard by the microphone, no person asked (Pip, 13 Dec 2026), judged by coen_qc_preflight_rig.speakers on
+# the recording beside the raw rows (src\dome.bonsai SpeakerRecording): each rig.yml speaker's burst in its own slot.
+# bandHz: where the bursts' 8 kHz tone is measured. minAboveFloorDb: a burst's band level over the room's, measured in the
+# quiet end of each slot, for its speaker to count as heard. maxLatencyMs: how late the first burst may start in the
+# recording (the sound card's output and the microphone's 100 ms buffers), under a 300 ms slot so a slot is never taken
+# for the next; the judge searches the whole slot and fails a later first burst with its delay. Provisional, until the first dome run's offsetMs and aboveFloorDb in last.json.
+# maxRecordingAgeMinutes: as the microphone's maxBurstAgeMinutes.
+speakerArray: { bandHz: [7000, 9000], minAboveFloorDb: 10, maxLatencyMs: 180, maxRecordingAgeMinutes: 60 }
 projector: { minFrameRate: 55, personConfirms: true }  # frames drawn per second at 60 Hz VSync; then asked at the end: the test pattern fills the screen
 # A burst of 2 s from Go beside the raw rows (src\dome.bonsai MicrophoneBurst), judged by coen_qc_preflight_rig.microphone.
 # minLevelDb: dB above the 16-bit rounding floor over the whole band: digital silence or a stuck value fails; the shared

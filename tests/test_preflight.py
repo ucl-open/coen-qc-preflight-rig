@@ -1,5 +1,6 @@
 """The lab rig model on real rig.yml files (each rig's K:\\config\\machines\\<RIG>\\rig.yml, every rig that has a complete one), the plan, and the judge."""
 
+import re
 from pathlib import Path
 
 import pydantic
@@ -113,43 +114,59 @@ def test_a_device_rig_yml_does_not_declare_fails(tmp_path):
     assert record["devices"][-1]["why"] == "checked, but rig.yml does not declare it"
 
 
-SOUNDS = {"left": "2", "right": "2", "centre": "2"}  # GREEN-DOME-1's speakers, each sent its test sound twice
+PROJECTED = [("frames", "300"), ("seconds", "5"), ("person", "1")]
+MIC_ROWS = [("Microphone-UltraMic", "buffers", "50", ""), ("Microphone-UltraMic", "seconds", "5", "")]
+ULTRAMIC_YML = {"ultraMic": {"deviceName": "Microphone (UltraMic 192K 16 bi", "sampleRate": 192000, "bufferLengthMs": 100}}
 
 
-def _dome(tmp_path, projection, person="1", sounds=SOUNDS):
+def _with_mic(tmp_path, name="GREEN-DOME-1"):
+    """The rig's rig.yml with its UltraMic, as the domes' have had since lib-coen-rigs PR #36."""
+    data = yaml.safe_load((FIXTURES / f"{name}.yml").read_text(encoding="utf-8"))
+    data["microphone"] = ULTRAMIC_YML
+    f = tmp_path / "rig.yml"
+    f.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    return f
+
+
+def _bursts(heard, latency_ms=60.0, level=3000.0, room=30.0, seconds=None, rate=192000):
+    """A synthetic recording of the speakers' slots, as SpeakerRecording writes it: the room's broadband noise (`room`,
+    sd in 16-bit steps) throughout, and each speaker heard (`heard`, in rig.yml's order) its BURST_MS tone at the start of
+    its slot, `latency_ms` into the recording, with a short decaying tail as a dome's echo."""
+    import numpy as np
+
+    from coen_qc_preflight_rig import speakers
+
+    x = np.random.default_rng(1).normal(0, room, int((seconds or speakers.RECORD_SECONDS) * rate))
+    t = np.arange(int(speakers.BURST_MS * rate / 1000)) / rate
+    tone = level * np.sin(2 * np.pi * speakers.TONE_HZ * t)
+    tail = tone[: int(0.03 * rate)] * np.exp(-np.arange(int(0.03 * rate)) / (0.005 * rate))
+    for k, on in enumerate(heard):
+        at = int((latency_ms + k * speakers.SLOT_MS) * rate / 1000)
+        if on and at < x.size:
+            sound = np.concatenate([tone, tail])[: x.size - at]
+            x[at:at + sound.size] += sound
+    return np.clip(np.round(x), -32768, 32767)
+
+
+def _dome(tmp_path, projection=PROJECTED, heard=(True, True, True), mic_rows=MIC_ROWS, recording=None, record=False):
+    """GREEN-DOME-1 with its UltraMic, every other device reporting well, the mic's burst and its recording of the
+    speakers (`recording`, else `_bursts(heard)`; False for none) beside the raw rows: the failed devices' whys, or the
+    whole record."""
     rows = [(d, "messages", "9", "") for d in DOME[:6]] + \
            [(d, m, v, "") for d in DOME[6:9] for m, v in (("frames", "250"), ("seconds", "5"))] + \
-           [("SpeakerArray", f"sounds:{s}", n, "") for s, n in sounds.items()] + [("SpeakerArray", "person", person, "")] + \
-           [("Projector", m, v, "") for m, v in projection]
-    record = judge.judge(FIXTURES / "GREEN-DOME-1.yml", _raw(tmp_path, rows), THRESHOLDS, "GREEN-DOME-1", "abc")
-    return {d["device"]: d["why"] for d in record["devices"] if not d["ok"]}
-
-
-PROJECTED = [("frames", "300"), ("seconds", "5"), ("person", "1")]
+           list(mic_rows) + [("Projector", m, v, "") for m, v in projection]
+    raw = _raw(tmp_path, rows)
+    _wav(tmp_path, _noise())
+    if recording is not False:
+        _wav(tmp_path, _bursts(heard) if recording is None else recording, name=judge.speaker_path(raw).name)
+    out = judge.judge(_with_mic(tmp_path), raw, THRESHOLDS, "GREEN-DOME-1", "abc")
+    return out if record else {d["device"]: d["why"] for d in out["devices"] if not d["ok"]}
 
 
 def test_a_section_a_person_confirms(tmp_path):
     assert _dome(tmp_path, [("frames", "300"), ("seconds", "5"), ("person", "0")]) == \
         {"Projector": "not confirmed by the person"}
-    assert _dome(tmp_path, PROJECTED) == {}
-
-
-def test_speakers_not_heard_fail(tmp_path):
-    assert _dome(tmp_path, PROJECTED, person="0") == {"SpeakerArray": "not confirmed by the person"}
-
-
-def test_speakers_the_mixer_was_sent_no_test_sound_fail_whatever_the_person_says(tmp_path):
-    # Pip, 15 Nov 2026: evidence plus person. The workflow counts the test sounds the mixer is sent for each rig.yml
-    # speaker (SpeakerArray,sounds:<speaker>,n); a speaker sent none fails before, and regardless of, the person's Yes.
-    none = "test sounds sent to the mixer: left 0, right 0, centre 0, 1 each needed"
-    assert _dome(tmp_path, PROJECTED, sounds={"left": "0", "right": "0", "centre": "0"}) == {"SpeakerArray": none}
-    assert _dome(tmp_path, PROJECTED, sounds={}) == {"SpeakerArray": none}  # a workflow from before the count
-    assert _dome(tmp_path, PROJECTED, sounds={"left": "3", "right": "1"}) == \
-        {"SpeakerArray": "test sounds sent to the mixer: centre 0, 1 each needed"}
-    # With every speaker sent one, the person's answer decides, as before.
-    assert _dome(tmp_path, PROJECTED, sounds={"left": "1", "right": "1", "centre": "1"}) == {}
-    assert _dome(tmp_path, PROJECTED, person="0", sounds={"left": "1", "right": "1", "centre": "1"}) == \
-        {"SpeakerArray": "not confirmed by the person"}
+    assert _dome(tmp_path) == {}
 
 
 def test_a_slow_projector_fails_whatever_the_person_says(tmp_path):
@@ -157,18 +174,117 @@ def test_a_slow_projector_fails_whatever_the_person_says(tmp_path):
         {"Projector": "10.0 frames/s drawn, 55 needed"}
 
 
+def _speakers_of(record):
+    return next(d for d in record["devices"] if d["device"] == "SpeakerArray")
+
+
+def test_every_speaker_heard_passes_with_no_person_asked(tmp_path):
+    # Pip, 13 Dec 2026: the microphone decides. No person row, no sounds rows: the recording is the report.
+    record = _dome(tmp_path, record=True)
+    assert record["passed"], record
+    found = _speakers_of(record)
+    assert found["heard"] == 3 and [s["speaker"] for s in found["speakers"]] == ["left", "right", "centre"]
+    assert [s["channel"] for s in found["speakers"]] == [0, 1, 2] and all(s["heard"] for s in found["speakers"])
+    assert abs(found["offsetMs"] - 60) <= 5 and min(s["aboveFloorDb"] for s in found["speakers"]) > 30
+
+
+@pytest.mark.parametrize("latency_ms", [0, 30, 170])
+def test_the_slots_are_found_wherever_the_first_burst_starts_within_the_latency_allowed(tmp_path, latency_ms):
+    found = _speakers_of(_dome(tmp_path, recording=_bursts([True, False, True], latency_ms=latency_ms), record=True))
+    assert [s["heard"] for s in found["speakers"]] == [True, False, True]
+    assert abs(found["offsetMs"] - latency_ms) <= 5
+
+
+@pytest.mark.parametrize("heard", [(True, True, True), (False, True, True), (True, False, True)])
+def test_a_silent_speaker_at_no_delay_is_never_taken_for_a_slot_late(tmp_path, heard):
+    found = _speakers_of(_dome(tmp_path, recording=_bursts(list(heard), latency_ms=0), record=True))
+    assert [s["heard"] for s in found["speakers"]] == list(heard) and found["offsetMs"] <= 5
+
+
+@pytest.mark.parametrize("latency_ms", [250, 300])
+def test_a_delay_over_the_latency_allowed_fails_with_its_delay_naming_no_speaker(tmp_path, latency_ms):
+    # Review, 13 Dec 2026: searched only to maxLatencyMs (180), 250 ms heard all three silent and 300 ms named the
+    # wrong one; the offset is searched over a whole slot, and found past maxLatencyMs is the failure.
+    record = _dome(tmp_path, recording=_bursts([True, False, True], latency_ms=latency_ms), record=True)
+    found = _speakers_of(record)
+    delay = re.fullmatch(r"Sound Delay (\d+) ms, Over 180 ms", found["why"])
+    assert not found["ok"] and delay and abs(int(delay[1]) - latency_ms) <= 5
+    assert abs(found["offsetMs"] - latency_ms) <= 5 and "speakers" not in found and "silent" not in found["why"]
+
+
+def test_missing_bursts_fail_naming_each_silent_speaker(tmp_path):
+    assert _dome(tmp_path, heard=(True, False, False)) == \
+        {"SpeakerArray": "1 of 3 speakers heard; silent: right (channel 1), centre (channel 2)"}
+    assert _dome(tmp_path, heard=(False, True, True)) == {"SpeakerArray": "2 of 3 speakers heard; silent: left (channel 0)"}
+
+
+def test_a_noisy_room_still_hears_each_burst_over_its_own_floor(tmp_path):
+    # Broadband noise 20 times the quiet room's is in the floor too: each burst is judged over it.
+    found = _speakers_of(_dome(tmp_path, recording=_bursts([True, True, False], room=600), record=True))
+    assert [s["heard"] for s in found["speakers"]] == [True, True, False]
+
+
+def test_a_room_louder_than_the_bursts_hears_none_and_says_how_loud(tmp_path):
+    why = _dome(tmp_path, recording=_bursts([True, True, True], level=100, room=3000))["SpeakerArray"]
+    assert why.startswith("0 of 3 speakers heard; silent: left (channel 0), right (channel 1), centre (channel 2) (7-9 kHz never 10 dB over the room's ")
+
+
+def test_digital_silence_hears_none(tmp_path):
+    import numpy as np
+
+    why = _dome(tmp_path, recording=np.zeros(12 * 192000))["SpeakerArray"]
+    assert why.startswith("0 of 3 speakers heard; silent: left (channel 0)")
+
+
+def test_no_capture_device_fails_with_its_reason_never_as_silent_speakers(tmp_path):
+    # A Remote Desktop session takes the rig's audio: Windows lists no capture device, the UltraMic with it (lib-coen-rigs
+    # MicrophoneCapture.FindDevice's words), and nothing was recorded.
+    said = ("No capture device on this PC has the name 'Microphone (UltraMic 192K 16 bi'. WASAPI lists no capture "
+            "device. Plug the microphone in or set deviceName to its name as listed here.")
+    failed = _dome(tmp_path, mic_rows=[("Microphone-UltraMic", "error", "", said)], recording=False)
+    assert failed["Microphone-UltraMic"] == said
+    assert failed["SpeakerArray"] == f"not heard: Microphone-UltraMic failed: {said}{judge.REMOTE_HINT}"
+    assert "silent" not in failed["SpeakerArray"]
+    # Another fault of the microphone is said as it is, with no word of Remote Desktop.
+    other = _dome(tmp_path, mic_rows=[("Microphone-UltraMic", "error", "", "it sent no report in 10 s")], recording=False)
+    assert other["SpeakerArray"] == "not heard: Microphone-UltraMic failed: it sent no report in 10 s"
+
+
+def test_no_recording_a_short_one_or_an_old_one_fails_saying_so(tmp_path):
+    import os
+
+    assert _dome(tmp_path, recording=False)["SpeakerArray"] == \
+        "no recording of the bursts beside the raw rows: Microphone-UltraMic recorded nothing from Go"
+    assert _dome(tmp_path, recording=_bursts([True] * 3, seconds=0.5))["SpeakerArray"] == \
+        "the bursts' recording is 0.50 s, 1.20 needed for 3 speakers"
+    raw, wav = tmp_path / "raw.csv", tmp_path / "raw-SpeakerArray.wav"
+    then = raw.stat().st_mtime - 3 * 3600
+    os.utime(wav, (then, then))
+    record = judge.judge(_with_mic(tmp_path), raw, THRESHOLDS, "GREEN-DOME-1", "abc")
+    assert _speakers_of(record)["why"] == "the bursts' recording is from an earlier run: 180 min older than the raw rows, 60 at most"
+
+
+def test_a_rig_with_no_microphone_cannot_hear_its_speakers(tmp_path):
+    rows = [(d, "messages", "9", "") for d in DOME[:6]] + \
+           [(d, m, v, "") for d in DOME[6:9] for m, v in (("frames", "250"), ("seconds", "5"))] + \
+           [("Projector", m, v, "") for m, v in PROJECTED]
+    record = judge.judge(FIXTURES / "GREEN-DOME-1.yml", _raw(tmp_path, rows), THRESHOLDS, "GREEN-DOME-1", "abc")
+    assert {d["device"]: d["why"] for d in record["devices"] if not d["ok"]} == \
+        {"SpeakerArray": "rig.yml has no microphone to hear the speakers with"}
+
+
 ZAPIT_PFS = FIXTURES / "calibration" / "Zapit-Experiment.pfs"  # BLUE-OPTO-2's: TriggerMode Off, 30.0003 Hz
 
 
 def _opto(tmp_path, zapit, rig_yml=FIXTURES / "BLUE-OPTO-2.yml"):
-    """BLUE-OPTO-2's failed devices, every other device passing; zapit: Camera-Zapit's (measure, value) rows."""
+    """BLUE-OPTO-2's failed devices but its speakers (heard by a microphone its fixture lacks: their own tests above),
+    every other device passing; zapit: Camera-Zapit's (measure, value) rows."""
     rows = [(d, "messages", "9", "") for d in DOME[:6]] + \
            [(d, m, v, "") for d in DOME[6:9] for m, v in (("frames", "250"), ("seconds", "5"))] + \
            [("Camera-Zapit", m, v, "") for m, v in zapit] + \
-           [("SpeakerArray", f"sounds:{s}", n, "") for s, n in SOUNDS.items()] + [("SpeakerArray", "person", "1", "")] + \
            [("Projector", m, v, "") for m, v in PROJECTED]
     record = judge.judge(rig_yml, _raw(tmp_path, rows), THRESHOLDS, "BLUE-OPTO-2", "abc")
-    return {d["device"]: d["why"] for d in record["devices"] if not d["ok"]}
+    return {d["device"]: d["why"] for d in record["devices"] if not d["ok"] and d["device"] != "SpeakerArray"}
 
 
 def test_the_zapit_camera_is_one_row_from_the_camera_list():
@@ -284,12 +400,12 @@ def _mic(folder, burst=None, measures=BUFFERS, age_s=30):
     return judge.device_verdict(ULTRAMIC, measures, MIC_LIMITS, None, raw)
 
 
-def _wav(folder, samples, rate=192000, channels=1):
+def _wav(folder, samples, rate=192000, channels=1, name="raw-Microphone-UltraMic.wav"):
     import wave
 
     import numpy as np
 
-    f = folder / "raw-Microphone-UltraMic.wav"
+    f = folder / name
     with wave.open(str(f), "wb") as w:
         w.setnchannels(channels), w.setsampwidth(2), w.setframerate(rate)
         w.writeframes(np.asarray(samples, "<i2").tobytes())
