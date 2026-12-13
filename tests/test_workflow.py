@@ -172,11 +172,24 @@ def test_the_launch_id_reaches_the_controller(wf):
     assert lint.launch_id_problems(wf) == []
 
 
-def test_the_dome_draws_no_test_pattern_for_a_person():
-    # Pip, 13 Dec 2026: the photodiode seeing the sync square shows the picture reaches the screen, so the white test
-    # pattern a person was asked about is gone; the square is the only thing drawn.
+def test_a_white_field_lies_under_the_sync_square():
+    # The projector check was measured on a white field over ProjectorDisplay's whole view (azimuth -135 to 135,
+    # elevation -22.5 to 82.5); without it GREEN-DOME-1's photodiode never saw the square go dark (13 Dec 2026). It is
+    # asked about by no one, and it subscribes to DrawStimuli before ProjectorTiming, so the square is drawn over it.
     wf = lint.Workflow(ROOT, "dome.bonsai")
     assert "TestPattern" not in wf.text and "fill the screen" not in wf.text
+    nodes, edges = _top(wf)
+    names = [n.findtext(W + "Name") for n in nodes]
+    field, timing = names.index("WhiteField"), names.index("ProjectorTiming")
+    assert field < timing
+    assert not [a for a, b, _ in edges if b == field]
+    group = nodes[field]
+    assert any(e.get(XSI) == "SubscribeSubject" and e.findtext(W + "Name") == "DrawStimuli" for e in group.iter(W + "Expression"))
+    (quad,) = [e for e in group.iter(W + "Expression") if e.get("Path") == "BonVision:Primitives.DrawQuad.bonsai"]
+    got = [float(quad.findtext(W + k)) for k in ("ExtentX", "ExtentY", "LocationX", "LocationY", "ColorR", "ColorG", "ColorB", "ColorA")]
+    assert got == [135 - -135, 82.5 - -22.5, 0, (82.5 + -22.5) / 2, 1, 1, 1, 1]
+    squares = [e for e in nodes[timing].iter(W + "Expression") if e.get("Path") == "BonVision:Primitives.DrawQuad.bonsai"]
+    assert squares and {e.findtext(W + "Layer") for e in squares} == {quad.findtext(W + "Layer")}
 
 
 def test_pulse_and_reset_are_the_board_piece_s(wf):
