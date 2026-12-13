@@ -7,13 +7,14 @@ History is in `git log`.
 - Run the bbox preflight on a rig: it has not run on one since the rig lists (16 Nov 2026). The dome preflight has not run headless (a dome run opens the projector full screen).
 - A dome stop can be held in BonVision's teardown (`ReplaySubject<OpenTK.Matrix4>` Unsubscribe under the draw chain, GREEN-DOME-2, 15 Nov 2026); `EndAfterStop` ends Bonsai 2 s after the stop meanwhile. Wants full stacks of a held stop (`GraceSeconds` 0 in a scratch copy).
 - Thresholds set on a rig.
+- The speaker check on a dome (nobody on Remote Desktop): read `offsetMs` and each `aboveFloorDb` in `last.json`, then set `maxLatencyMs` and `minAboveFloorDb` from them; unplug one speaker to see it named.
 
 ## Decided
 
 - The Zapit camera is rig.yml's `camera: zapit:` entry (`discriminatorType: PylonCamera`, named by `zapit.camera: Camera-Zapit`), so `PreflightChecks` lists it as `Camera-Zapit` like any camera; lib's `ZapitCameraView` opens it alone and taps it, and `src\dome.bonsai` has no tap of its own (4 Dec 2026). A camera a CameraTrigger line names is held to `minRateFraction` of its trigger; a `PylonCamera` no line names runs free and is held to `freeRunningRateFraction` (0.90) of its `pfsPath`'s AcquisitionFrameRate (lib's `.pfs` reader, the path against rig.yml's folder), and fails when the `.pfs` gives none. It counts toward the pass like any camera row.
 - One workflow per rig kind on its rig list, no device opened by hand (Pip, 16 Nov 2026): `src\dome.bonsai` (`DomeHardware`, `config\task-dome.yml`) and `src\bbox.bonsai` (`BBoxHardware`, `config\task-bbox.yml`).
 - Pulse and Reset are lib's `ManualPulses`; the spouts move by the lick spout stage's own commands.
-- Speakers: evidence plus person (Pip, 15 Nov 2026): each test sound sent to the mixer is counted, then the person confirms.
+- Speakers: heard by the microphone, no person asked (Pip, 13 Dec 2026; it replaced evidence plus person, 15 Nov 2026): one burst per speaker in its own 300 ms slot from Go, the recording judged in Python, every speaker heard to pass and each silent one named.
 - The raw rows go through CoenRigs.Logging's `CsvWriter`.
 - `.bonsai\Setup.ps1` is the same in every task repo: each repo needs its own bootstrap.
 
