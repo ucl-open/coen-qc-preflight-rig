@@ -42,7 +42,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "coen-rigs", url = "https://github.com/Coen-Lab/lib-coen-rigs/releases/download/v1.4.0/coen_rigs-1.4.0-py3-none-any.whl" },
+    { name = "coen-rigs", url = "https://github.com/Coen-Lab/lib-coen-rigs/releases/download/v1.5.0/coen_rigs-1.5.0-py3-none-any.whl" },
     { name = "numpy" },
     { name = "pyyaml" },
 ]
@@ -52,8 +52,8 @@ dev = [{ name = "pytest" }]
 
 [[package]]
 name = "coen-rigs"
-version = "1.4.0"
-source = { url = "https://github.com/Coen-Lab/lib-coen-rigs/releases/download/v1.4.0/coen_rigs-1.4.0-py3-none-any.whl" }
+version = "1.5.0"
+source = { url = "https://github.com/Coen-Lab/lib-coen-rigs/releases/download/v1.5.0/coen_rigs-1.5.0-py3-none-any.whl" }
 dependencies = [
     { name = "jsonschema" },
     { name = "pydantic" },
@@ -62,7 +62,7 @@ dependencies = [
     { name = "swc-aeon" },
 ]
 wheels = [
-    { url = "https://github.com/Coen-Lab/lib-coen-rigs/releases/download/v1.4.0/coen_rigs-1.4.0-py3-none-any.whl", hash = "sha256:697c73094dd937f1a28960aa72010d5c8051d7baaf0be818a9051246f18880e6" },
+    { url = "https://github.com/Coen-Lab/lib-coen-rigs/releases/download/v1.5.0/coen_rigs-1.5.0-py3-none-any.whl", hash = "sha256:63608686149a39618b443b593242c65e767cac752831c62a153ce2b810e9e5c0" },
 ]
 
 [package.metadata]
