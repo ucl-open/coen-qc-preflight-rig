@@ -22,8 +22,9 @@ The lines, each {ok, why, numbers}:
 2. bonsai: the render loop's frames (rate, and frames missed against `renderHz` over the span).
 3. photodiode: the pattern read back (`fault` names why it failed: no line, no pattern, no light, no cycle, no
    square, dark, mismatch): each pulse slot of the light (learnt from the white lead before the pattern)
-   lit or dark against the frame drawn `delay` earlier, at the delay that matches best; at least `minMatch` of the
-   samples, and `minWindowMatch` in each of `windows` stretches of it (a frame lost or doubled midway).
+   lit or dark against the frame drawn `delay` earlier, at the delay that matches best (a pulse phase lit throughout
+   the pattern never sees the square and is dropped, `blindPulses`; every phase so: "no square"); at least `minMatch`
+   of the samples, and `minWindowMatch` in each of `windows` stretches of it (a frame lost or doubled midway).
 4. light: the render to light delay, from a frame's render (its Harp stamp, on the frames' fitted vsync grid) to its
    light at the photodiode: the middle of the delays every sample agrees with, its median over the windows held to
    `maxRenderToLightMs`.
@@ -46,6 +47,8 @@ BOARD = "BehaviorBoard-Main"  # the board ProjectorTiming records (its .Data)
 LONGEST_CYCLE_S = 0.034  # the light's pattern repeats within this (3 cycles of 120 Hz: 25 ms)
 SHORTEST_CYCLE_S = 0.0015
 STEP_S = 0.0001  # the delays tried
+BLIND_SHARE = 0.9  # a pulse phase lit in this share of its slots over the half-black pattern does not see the square
+MIN_LEAD_PULSES = 12  # learn_light's fewest edges: fewer while the square is white is no light on white
 
 
 def recording_path(raw: Path) -> Path:
@@ -132,7 +135,7 @@ def learn_light(edges: list[float], tol: float) -> Light | None:
     """The light's pattern from edges while the square is white: the shortest lag at which 90% of edges have another
     (1 pulse a cycle: the cycle; 3 a cycle in a pattern repeating every 3: 25 ms), refined over the longest span,
     and the phases within it that most repeats hold. None with too few edges or no lag shared."""
-    if len(edges) < 12:
+    if len(edges) < MIN_LEAD_PULSES:
         return None
     lags = sorted({round(b - a, 4) for i, a in enumerate(edges[:6]) for b in edges[i + 1:i + 40]})
     period, tight = None, tol / 2
@@ -197,6 +200,22 @@ def fit_light(light: Light, edges: list[float], tol: float) -> Light:
 def samples(light: Light, edges: list[float], start: float, end: float, tol: float) -> list[tuple[float, bool]]:
     """Each pulse slot from start to end, lit when an edge is within tol of it."""
     return [(s, _near(edges, s, tol) is not None) for s, _ in slot_times(light, start, end)]
+
+
+def sighted_phases(light: Light, edges: list[float], span: tuple[float, float], tol: float) -> list[int]:
+    """The phases whose pulses see the square: all but those lit in at least BLIND_SHARE of their slots over the
+    pattern. GREEN-DOME-1 (13 Dec 2026) gives 3 pulses a 120 Hz cycle and its third is lit throughout, so it never
+    sees the square; counted, it held the match near 85%. The pattern is half black, so a phase that sees it is lit
+    in about half its slots (8 standard deviations from 90% over a pattern's ~85 slots) and one lit in 90% can match
+    it in 60% at best: dropping it loses no evidence. Every phase samples the same picture, so a frame lost or doubled
+    still fails the match on the phases kept, and a picture stuck white leaves every phase blind. Empty when every
+    phase is blind (a stray missed pulse aside): the photodiode does not see the square."""
+    lit, count = [0] * len(light.phases), [0] * len(light.phases)
+    for t, idx in slot_times(light, *span):
+        j = idx % len(light.phases)
+        count[j] += 1
+        lit[j] += _near(edges, t, tol) is not None
+    return [j for j in range(len(light.phases)) if not count[j] or lit[j] < BLIND_SHARE * count[j]]
 
 
 @dataclass
@@ -311,17 +330,28 @@ def loop_lines(rec: Recording, edges: list[float], limits: dict) -> tuple[dict, 
     grid = frame_grid([t for t, _, _ in rec.frames], limits["renderHz"])
     lead = [e for e in edges if grid[0] <= e < grid[first]]
     light = learn_light(lead, tol)
+    if light is None and len(lead) < MIN_LEAD_PULSES:  # GREEN-DOME-2, 13 Dec 2026: pulses only on black frames
+        later = sum(e >= grid[first] for e in edges)
+        return _line(False, f"no light while the square was white before the pattern ({len(lead)} pulses), yet "
+                            f"{later} once it began: the photodiode does not see the sync square's white; check it "
+                            "sits under the square", fault="no light", pulses=len(edges)), unmeasured
     if light is None:
         return _line(False, f"{len(lead)} light pulses before the pattern, but no repeating light cycle in them",
                      fault="no cycle", pulses=len(edges)), unmeasured
     light = fit_light(light, edges, tol)
     search = limits["searchMs"] / 1000
-    slots = samples(light, edges, grid[first], grid[last] + 1 / limits["renderHz"] + search, tol)
-    numbers = {"pulses": len(edges), "pulsesPerPattern": len(light.phases), "patternMs": round(light.period * 1000, 2)}
+    span = (grid[first], grid[last] + 1 / limits["renderHz"] + search)
+    sighted = sighted_phases(light, edges, span, tol)
+    numbers = {"pulses": len(edges), "pulsesPerPattern": len(light.phases), "patternMs": round(light.period * 1000, 2),
+               "blindPulses": len(light.phases) - len(sighted)}
+    if not sighted:
+        dark = sum(not lit for _, lit in samples(light, edges, *span, tol))
+        return _line(False, ("the light never went dark" if not dark else f"the light went dark at only {dark} pulses")
+                     + " while the pattern ran: the photodiode does not see the sync square", fault="no square",
+                     **numbers), unmeasured
+    light = Light(light.anchor, light.period, [light.phases[j] for j in sighted])
+    slots = samples(light, edges, *span, tol)
     inside = [lit for _, lit in slots]
-    if inside and all(inside):
-        return _line(False, "the light never went dark while the pattern ran: the photodiode does not see the sync "
-                            "square", fault="no square", **numbers), unmeasured
     if not any(inside):
         return _line(False, "no light while the pattern ran: the projector or the photodiode went dark", fault="dark",
                      **numbers), \
