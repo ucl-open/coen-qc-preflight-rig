@@ -6,7 +6,9 @@ a microphone `buffers` and `seconds`, with a burst of its audio beside the raw f
 a section a person confirms `person` (1 yes, 0 no). A speaker array has no rows: the microphone's recording of its
 bursts beside the raw file (`<raw stem>-SpeakerArray.wav`) is its report, judged by `speakers`. Every device rig.yml
 declares must report, and nothing else may: a missing or extra device fails the check, so a workflow that starts the
-wrong branches never passes.
+wrong branches never passes. A projector is also held to its timing (`projector_timing`: the sync square
+read back through the photodiode) from the files beside the raw file, each layer its own line in its
+entry's `timing`.
 """
 
 import csv
@@ -19,7 +21,7 @@ from pathlib import Path
 
 import yaml
 
-from coen_qc_preflight_rig import microphone, speakers
+from coen_qc_preflight_rig import microphone, projector_timing, speakers
 from coen_qc_preflight_rig.plan import Planned, plan
 from coen_qc_preflight_rig.rig import load
 from coen_rigs.components.video import PylonCamera
@@ -217,6 +219,14 @@ def device_verdict(device: Planned, measures: dict | None, limits: dict, rig: La
     return f"no threshold for {device.kind}"
 
 
+def add_timing(entry: dict, lines: dict) -> None:
+    """The projector's entry with its timing (`timing`: display, bonsai, photodiode, light, each {ok, why, numbers}),
+    failed by any failed line, its why after the projector's own."""
+    entry["timing"] = lines
+    if why := projector_timing.verdict(lines):
+        entry["ok"], entry["why"] = False, "; ".join(w for w in (entry["why"], why) if w)
+
+
 def check_commit(clone: Path) -> str:
     """The last commit that changed the check (src, config), never its packages (src/Extensions.csproj): what
     app-rig-control's gate compares, so the lab's package bumps leave a pass standing; "" without git."""
@@ -246,6 +256,9 @@ def judge(rig_yml: Path, raw: Path, thresholds: Path, rig_name: str, commit: str
         devices.append({"device": device.name, "ok": not why, "why": why, **found})
     for extra in sorted(set(rows) - {d.name for d in planned}):
         devices.append({"device": extra, "ok": False, "why": "checked, but rig.yml does not declare it"})
+    for device, entry in zip(planned, devices):
+        if device.kind == "projector":  # where its latency comes from, each layer its own line (Pip, 13 Dec 2026)
+            add_timing(entry, projector_timing.judge(raw, rig, limits["projectorTiming"]))
     return {
         "rig": rig_name,
         "at": datetime.fromtimestamp(Path(raw).stat().st_mtime, timezone.utc).isoformat(timespec="seconds"),

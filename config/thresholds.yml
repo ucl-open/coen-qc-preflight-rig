@@ -16,6 +16,16 @@ camera: { minRateFraction: 0.98, freeRunningRateFraction: 0.90 }
 # maxRecordingAgeMinutes: as the microphone's maxBurstAgeMinutes.
 speakerArray: { bandHz: [7000, 9000], minAboveFloorDb: 10, maxLatencyMs: 180, maxRecordingAgeMinutes: 60 }
 projector: { minFrameRate: 55, personConfirms: true }  # frames drawn per second at 60 Hz VSync; then asked at the end: the test pattern fills the screen
+# The projector's timing as a closed loop (Pip, 13 Dec 2026), judged by coen_qc_preflight_rig.projector_timing: the sync
+# square white or black on each frame in a pseudo-random pattern, read back by the photodiode. The display mode
+# app-rig-control read (1920x1080 at 240 Hz, its displays.py) names the cause when the loop fails. Bonsai: the frames'
+# rate (renderHz, minFrameRate) and frames missed over the ~3 s (maxDroppedFrames). Photodiode: each pulse slot of the
+# light (an edge within pulseToleranceMs) against the frame drawn that long before, at the delay from 0 to searchMs that
+# matches best: minMatch of the samples, and minWindowMatch in each of `windows` stretches (a frame lost or doubled
+# midway). The light's own cycle (120 Hz on BLUE-OPTO-2 at 240 Hz) is no criterion. Render to light: the median over the
+# windows of the delay the samples agree on, at most maxRenderToLightMs (native medians were 15-21 ms a dome, Dec
+# 2026). maxRecordingAgeMinutes: as the microphone's maxBurstAgeMinutes. Provisional until the first dome runs.
+projectorTiming: { renderHz: 240, minFrameRate: 238, maxDroppedFrames: 0, minMatch: 0.98, minWindowMatch: 0.9, windows: 4, pulseToleranceMs: 0.3, searchMs: 60, maxRenderToLightMs: 25, maxRecordingAgeMinutes: 60 }
 # A burst of 2 s from Go beside the raw rows (src\dome.bonsai MicrophoneBurst), judged by coen_qc_preflight_rig.microphone.
 # minLevelDb: dB above the 16-bit rounding floor over the whole band: digital silence or a stuck value fails; the shared
 # path's dithered floor (4.4) passes, to fail on the ultrasound with the reason that matters.

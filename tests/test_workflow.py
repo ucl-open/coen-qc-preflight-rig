@@ -175,7 +175,8 @@ def test_the_test_pattern_fills_the_projector_view():
     # ProjectorDisplay's view is azimuth -135 to 135 and elevation -22.5 to 82.5 degrees; the question asks whether the
     # pattern fills the screen, so it is that whole view (it was 120 by 60).
     wf = lint.Workflow(ROOT, "dome.bonsai")
-    (quad,) = [e for e in wf.root.iter(W + "Expression") if e.get("Path") == "BonVision:Primitives.DrawQuad.bonsai"]
+    pattern = next(e for e in wf.root.iter(W + "Expression") if e.findtext(W + "Name") == "TestPattern")
+    (quad,) = [e for e in pattern.iter(W + "Expression") if e.get("Path") == "BonVision:Primitives.DrawQuad.bonsai"]
     got = [float(quad.findtext(W + k)) for k in ("ExtentX", "ExtentY", "LocationX", "LocationY")]
     assert got == [135 - -135, 82.5 - -22.5, 0, (82.5 + -22.5) / 2]
 
@@ -241,3 +242,59 @@ def test_the_microphone_s_first_2_s_from_go_are_written_beside_raw_file():
     assert f"<rx:DueTime>PT{microphone.BURST_SECONDS}S</rx:DueTime>" in wf.text
 
     assert judge.burst_path(Path("C:/c/preflight/raw.csv"), "Microphone-UltraMic").name == "raw-Microphone-UltraMic.wav"
+
+
+SCR = "{clr-namespace:Bonsai.Scripting.Expressions;assembly=Bonsai.Scripting.Expressions}"
+P1 = "{clr-namespace:;assembly=Extensions}"
+
+
+def _combinator(node):
+    c = node.find(W + "Combinator")
+    return c.get(XSI) if c is not None else None
+
+
+def test_the_projector_s_timing_is_written_beside_raw_file():
+    # Pip, 13 Dec 2026: the sync square, as the dome tasks draw it (coen-dome-decision-making: 30 by 30 at azimuth +130
+    # and -130, elevation -22.5, a black and a white quad each), white or black on each frame from Go in a known
+    # pattern (ProjectorCode); each frame Harp-stamped, with the board's DigitalInputState, into
+    # <RawFile stem>-ProjectorTiming.csv, the file the judge reads back (projector_timing).
+    from coen_qc_preflight_rig import projector_timing
+
+    wf = lint.Workflow(ROOT, "dome.bonsai")
+    group = next(e for e in wf.root.iter(W + "Expression") if e.findtext(W + "Name") == "ProjectorTiming")
+    nodes, edges = lint.nodes_and_edges(group.find(W + "Workflow"))
+    names = [n.findtext(W + "Name") for n in nodes]
+    (code,) = [i for i, n in enumerate(nodes) if _combinator(n) == "p1:ProjectorCode"]
+    assert {names[a]: label for a, b, label in edges if b == code} == {"DrawStimuli": "Source1", "ExperimentGo": "Source2"}
+    got = {c.tag.split("}")[1]: int(c.text) for c in nodes[code].find(W + "Combinator")}
+    assert got == {"LeadFrames": 120, "CodeFrames": 511, "TailFrames": 120}
+    quads = {}
+    for cond in (i for i, n in enumerate(nodes) if n.get(XSI) == "rx:Condition"):
+        test = next(e.findtext(SCR + "Expression") for e in nodes[cond].iter(W + "Expression") if e.get(XSI) == "scr:ExpressionTransform")
+        (item1,) = [b for a, b, _ in edges if a == cond]
+        assert (code, cond, "Source1") in edges and nodes[item1].findtext(W + "Selector") == "Item1"
+        quads[test] = [nodes[b] for a, b, _ in edges if a == item1]
+    assert set(quads) == {"Item3", "!Item3"}
+    for test, colour in (("Item3", 1), ("!Item3", 0)):  # white when Item3, black otherwise
+        assert sorted(float(q.findtext(W + "LocationX")) for q in quads[test]) == [-130, 130]
+        for q in quads[test]:
+            assert q.get("Path") == "BonVision:Primitives.DrawQuad.bonsai"
+            assert [float(q.findtext(W + k)) for k in ("ExtentX", "ExtentY", "LocationY", "ColorR", "ColorG", "ColorB")] == \
+                [30, 30, -22.5, colour, colour, colour]
+    (writer,) = [i for i, n in enumerate(nodes) if _combinator(n) == "p1:WriteProjectorTiming"]
+    feeds = {label: a for a, b, label in edges if b == writer}
+    assert set(feeds) == {"Source1", "Source2", "Source3"}
+    assert names[feeds["Source2"]] == f"{projector_timing.BOARD}.Data"
+    stamp = feeds["Source1"]  # each frame stamped on the Harp clock
+    assert _combinator(nodes[stamp]) == "p1:HarpNow"
+    assert {(names[a] or a, label) for a, b, label in edges if b == stamp} == {(code, "Source1"), ("Timestamp", "Source2")}
+    assert names.count("ExperimentGo") == 1
+    text = ET.tostring(group, encoding="unicode").replace("&quot;", '"')
+    assert 'it.Remove(it.LastIndexOf(".")) + "-ProjectorTiming.csv"' in text
+    assert projector_timing.recording_path(Path("C:/c/preflight/raw.csv")).name == "raw-ProjectorTiming.csv"
+    # The rows hold the whole pattern at 240 Hz and its light after, and the test stays seconds, never minutes.
+    seconds = float(nodes[writer].find(W + "Combinator").findtext(P1 + "RecordSeconds"))
+    assert sum(got.values()) / 240 + 0.2 < seconds <= 10
+    top, top_edges = _top(wf)
+    at = {n.findtext(W + "Name") or n.get("Path"): i for i, n in enumerate(top)}
+    assert [top[a].find(W + "Property").get("Name") for a, b, _ in top_edges if b == at["ProjectorTiming"]] == ["RawFile"]

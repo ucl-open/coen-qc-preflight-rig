@@ -61,7 +61,11 @@ def test_a_wrong_device_entry_is_refused(tmp_path):
 
 
 def _raw(tmp_path, rows):
+    """The raw rows, with a projector's timing that passes beside them (test_projector_timing tests it)."""
+    from test_projector_timing import write_good
+
     f = tmp_path / "raw.csv"
+    write_good(f)
     f.write_text("device,measure,value,detail\n" + "".join(",".join(r) + "\n" for r in rows), encoding="utf-8")
     return f
 

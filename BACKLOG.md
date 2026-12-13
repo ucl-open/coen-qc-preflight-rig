@@ -8,6 +8,7 @@ History is in `git log`.
 - A dome stop can be held in BonVision's teardown (`ReplaySubject<OpenTK.Matrix4>` Unsubscribe under the draw chain, GREEN-DOME-2, 15 Nov 2026); `EndAfterStop` ends Bonsai 2 s after the stop meanwhile. Wants full stacks of a held stop (`GraceSeconds` 0 in a scratch copy).
 - Thresholds set on a rig.
 - The speaker check on a dome (nobody on Remote Desktop): read `offsetMs` and each `aboveFloorDb` in `last.json`, then set `maxLatencyMs` and `minAboveFloorDb` from them; unplug one speaker to see it named.
+- The projector timing on a dome (Pip's go, nobody on Remote Desktop), after lib-coen-rigs PR #65 is released into this repo: read each line of the Projector's `timing` in `last.json` on a 1-pulse dome (BLUE-OPTO-2) and a 3-pulse one, then set `minMatch`, `minWindowMatch` and `maxRenderToLightMs`; check the photodiode sees the square on GREEN-DOME-2 (it never has). If a real projector does not read back a bit a frame (sporadic mismatches at every delay), give ProjectorCode a setting that holds each bit for 2 frames (the judge reads the colours from the rows, so it needs no change).
 
 ## Decided
 
