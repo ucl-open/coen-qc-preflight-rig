@@ -29,8 +29,10 @@ The lines, each {ok, why, numbers}:
    light at the photodiode: the middle of the delays every sample agrees with, its median over the windows held to
    `maxRenderToLightMs`.
 
-The recording (`<raw stem>-ProjectorTiming.csv`): `kind,harpTime,value,frame` rows, `frame` (value 1 white, 0
-black; frame the frame's number from Go) and `photodiode` (register 32, DigitalInputState, as the board sent it).
+The recording (`<raw stem>-ProjectorTiming.csv`): `kind,harpTime,value,frame` rows, `frame` (lib-coen-rigs'
+ProjectorFrames rows from the pattern's first frame: value 1 white, 0 black; frame its frameNumber) and `photodiode`
+(register 32, DigitalInputState, as the board sent it). Rows of frames drawn just before the pattern can come first,
+black (SyncSquare's level before Go); `read` drops them, as the pattern starts white.
 Standard library only.
 """
 
@@ -63,7 +65,7 @@ def display_path(raw: Path) -> Path:
 
 @dataclass
 class Recording:
-    frames: list[tuple[float, int, int]]  # each frame drawn: Harp s, its number from Go, 1 white or 0 black
+    frames: list[tuple[float, int, int]]  # each frame drawn from the pattern's first: Harp s, its number, 1 white or 0 black
     di: list[tuple[float, int]]  # each DigitalInputState event: Harp s, the inputs' bits
 
 
@@ -76,7 +78,9 @@ def read(path: Path) -> Recording:
                 frames.append((t, int(row["frame"]), value))
             elif row["kind"] == "photodiode":
                 di.append((t, value))
-    return Recording(sorted(frames, key=lambda f: f[1]), sorted(di))
+    frames.sort(key=lambda f: f[1])
+    start = next((i for i, (_, _, white) in enumerate(frames) if white), len(frames))  # the white lead's first frame
+    return Recording(frames[start:], sorted(di))
 
 
 def photodiode_bit(rig) -> int | None:
