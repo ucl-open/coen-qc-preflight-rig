@@ -296,8 +296,10 @@ def test_the_projector_s_timing_is_written_beside_raw_file():
     assert nodes[row].findtext(W + "Selector") == "Seconds,Value.FrameNumber,Value.SyncSquareWhite"
     (skip,) = [a for a, b, _ in edges if b == row]
     assert _combinator(nodes[skip]) == "rx:SkipUntil"
-    assert {(names[a] or a, label) for a, b, label in edges if b == skip} == {("ProjectorFrames", "Source1"), ("SyncSquare", "Source2")}
-    assert names.count("ExperimentGo") == 1
+    assert {(names[a] or a, label) for a, b, label in edges if b == skip} == {("ProjectorFrames", "Source1"), ("ExperimentGo", "Source2")}
+    # SkipUntil drops its trigger after the first value: on the multicast it would send one bit. The multicast feeds nothing.
+    assert not [b for a, b, _ in edges if a == send]
+    assert names.count("ExperimentGo") == 2
     text = ET.tostring(group, encoding="unicode").replace("&quot;", '"')
     assert 'it.Remove(it.LastIndexOf(".")) + "-ProjectorTiming.csv"' in text
     assert projector_timing.recording_path(Path("C:/c/preflight/raw.csv")).name == "raw-ProjectorTiming.csv"
