@@ -127,7 +127,8 @@ def speaker_verdict(device: Planned, planned: list[Planned], rows: dict, limits:
     """("", what was heard) when the microphone heard every rig.yml speaker's burst, else why not, naming each silent
     speaker; never "silent" when there was no microphone to listen, which says why instead. What was heard: `heard`,
     the count, and `speakers`, each {speaker, channel, heard, aboveFloorDb} in rig.yml's order, with `offsetMs` and
-    `floorDb` from the recording."""
+    `floorDb` from the recording; a first burst later than maxLatencyMs fails with its delay, `offsetMs` and `floorDb`
+    kept and no speaker named."""
     named = [(str(name), s.channel) for name, s in (device.settings.speakers or {}).items()]
     mic = next((d for d in planned if d.kind == "microphone"), None)
     if mic is None:
@@ -150,10 +151,15 @@ def speaker_verdict(device: Planned, planned: list[Planned], rows: dict, limits:
     if (b.channels, b.bits) != (1, 16):
         return f"the bursts' recording is {b.channels} channel, {b.bits} bit; 1 channel, 16 bit needed", {}
     band = tuple(limits["bandHz"])
-    heard = speakers.hear(b.samples, b.rate, len(named), band, limits["maxLatencyMs"])
+    heard = speakers.hear(b.samples, b.rate, len(named), band)
     if heard is None:
-        need = speakers.needed_seconds(len(named), limits["maxLatencyMs"])
+        need = speakers.needed_seconds(len(named))
         return f"the bursts' recording is {b.samples.size / b.rate:.2f} s, {need:.2f} needed for {len(named)} speakers", {}
+    if heard.offset_ms > limits["maxLatencyMs"] and max(heard.above_db) >= limits["minAboveFloorDb"]:
+        # bursts heard, too late for their slots to be told from their neighbours': no speaker named. Nothing heard at
+        # any delay is said below as every speaker silent, the room's level with it.
+        return (f"Sound Delay {heard.offset_ms:.0f} ms, Over {limits['maxLatencyMs']:g} ms",
+                {"offsetMs": heard.offset_ms, "floorDb": round(heard.floor_db, 1)})
     each = [{"speaker": name, "channel": channel, "heard": above >= limits["minAboveFloorDb"], "aboveFloorDb": round(above, 1)}
             for (name, channel), above in zip(named, heard.above_db)]
     found = {"heard": sum(s["heard"] for s in each), "speakers": each, "offsetMs": heard.offset_ms,

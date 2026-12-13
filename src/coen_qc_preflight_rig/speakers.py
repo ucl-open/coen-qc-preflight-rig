@@ -4,8 +4,10 @@ From Go, SpeakerTest in src\\dome.bonsai sends the mixer one test sound per rig.
 back to back on the sound card's clock: each a SLOT_MS slot that starts with a BURST_MS tone at TONE_HZ on that speaker's
 channel alone. SpeakerRecording writes the microphone from Go for RECORD_SECONDS beside the raw rows. The first slot
 starts in the recording a little after its start (the sound card's output and the microphone's buffers): that offset
-is found, within thresholds.yml's maxLatencyMs (under a slot, so a slot is never taken for its neighbour), as the one
-that puts the most of the band's energy in the burst windows. The room's floor is the band's level in the quiet last
+is found over a whole slot period (0 to SLOT_MS, so a delay past thresholds.yml's maxLatencyMs is measured, never
+folded into the next slot) as the one that puts the most of the band's energy in the burst windows; the judge fails an
+offset over maxLatencyMs with its delay, naming no speaker (review, 13 Dec 2026: at 250 ms the old search, capped at
+maxLatencyMs, heard all silent, and at 300 ms took each slot for its neighbour). The room's floor is the band's level in the quiet last
 QUIET_MS of each slot, just before the next burst (their median), and a speaker is heard when its burst window is
 minAboveFloorDb over it. The schedule's numbers are the workflow's, held equal to its nodes by tests/test_workflow.py.
 """
@@ -20,6 +22,7 @@ TONE_HZ = 8000  # inside the dome speakers' equalised band (the background noise
 QUIET_MS = 100  # each slot's last part, the room's floor before the next burst
 RECORD_SECONDS = 12  # SpeakerRecording's length from Go: 31 speakers (a 32-channel card less its sync) and the latency
 FRAME_MS = 5  # the envelope's step
+SAME = 0.9  # a whole slot late is taken only when the bursts at no delay are under this share of its energy
 
 
 @dataclass(frozen=True)
@@ -45,16 +48,19 @@ def envelope(samples: np.ndarray, rate: int, band: tuple[float, float]) -> np.nd
     return (np.abs(np.fft.rfft(frames, axis=1)[:, inside]) ** 2).sum(axis=1)
 
 
-def needed_seconds(count: int, max_latency_ms: float) -> float:
-    """The recording that holds `count` slots however late within the latency allowed."""
-    return (max_latency_ms + count * SLOT_MS) / 1000
+def needed_seconds(count: int) -> float:
+    """The recording that holds `count` slots however late within the slot period searched."""
+    return (SLOT_MS + count * SLOT_MS) / 1000
 
 
-def hear(samples: np.ndarray, rate: int, count: int, band: tuple[float, float], max_latency_ms: float) -> Heard | None:
-    """Each of `count` slots' burst level over the room's floor; None when the recording is too short for them."""
+def hear(samples: np.ndarray, rate: int, count: int, band: tuple[float, float]) -> Heard | None:
+    """Each of `count` slots' burst level over the room's floor, at the offset found from 0 to SLOT_MS; None when the
+    recording is too short for them. A whole slot late and no delay see the same bursts but one when the first speaker
+    is silent or the last unheard: no delay is taken unless a slot late holds clearly more (SAME), so a silent first
+    speaker is never read as a delay (either way the check fails)."""
     env = envelope(samples, rate, band)
     slot, burst, quiet = SLOT_MS // FRAME_MS, BURST_MS // FRAME_MS, QUIET_MS // FRAME_MS
-    latest = int(max_latency_ms // FRAME_MS)
+    latest = slot
     if count < 1 or env.size < latest + count * slot:
         return None
     starts = np.arange(count) * slot
@@ -63,7 +69,10 @@ def hear(samples: np.ndarray, rate: int, count: int, band: tuple[float, float], 
     def means(at: np.ndarray, length: int) -> np.ndarray:
         return (sums[at + length] - sums[at]) / length
 
-    offset = max(range(latest + 1), key=lambda o: means(starts + o, burst).sum())
+    energy = [means(starts + o, burst).sum() for o in range(latest + 1)]
+    offset = int(np.argmax(energy))
+    if offset == slot and energy[0] >= SAME * energy[slot]:
+        offset = 0
     floor = float(np.median(means(starts + offset + slot - quiet, quiet)))
     above = [_db(float(level)) - _db(floor) for level in means(starts + offset, burst)]
     return Heard(offset * FRAME_MS, _db(floor), above)

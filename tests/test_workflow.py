@@ -127,7 +127,7 @@ def test_the_slots_are_the_judge_s():
     assert lo < speakers.TONE_HZ < hi
     # A slot is never taken for the next, and the recording holds 31 speakers (a 32-channel card less its sync channel).
     assert limits["maxLatencyMs"] + speakers.BURST_MS < speakers.SLOT_MS
-    assert speakers.needed_seconds(31, limits["maxLatencyMs"]) <= speakers.RECORD_SECONDS
+    assert speakers.needed_seconds(31) <= speakers.RECORD_SECONDS
 
 
 def test_the_microphone_s_recording_of_the_speakers_is_written_beside_raw_file():

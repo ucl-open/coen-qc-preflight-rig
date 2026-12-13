@@ -1,5 +1,6 @@
 """The lab rig model on real rig.yml files (each rig's K:\\config\\machines\\<RIG>\\rig.yml, every rig that has a complete one), the plan, and the judge."""
 
+import re
 from pathlib import Path
 
 import pydantic
@@ -194,6 +195,23 @@ def test_the_slots_are_found_wherever_the_first_burst_starts_within_the_latency_
     assert abs(found["offsetMs"] - latency_ms) <= 5
 
 
+@pytest.mark.parametrize("heard", [(True, True, True), (False, True, True), (True, False, True)])
+def test_a_silent_speaker_at_no_delay_is_never_taken_for_a_slot_late(tmp_path, heard):
+    found = _speakers_of(_dome(tmp_path, recording=_bursts(list(heard), latency_ms=0), record=True))
+    assert [s["heard"] for s in found["speakers"]] == list(heard) and found["offsetMs"] <= 5
+
+
+@pytest.mark.parametrize("latency_ms", [250, 300])
+def test_a_delay_over_the_latency_allowed_fails_with_its_delay_naming_no_speaker(tmp_path, latency_ms):
+    # Review, 13 Dec 2026: searched only to maxLatencyMs (180), 250 ms heard all three silent and 300 ms named the
+    # wrong one; the offset is searched over a whole slot, and found past maxLatencyMs is the failure.
+    record = _dome(tmp_path, recording=_bursts([True, False, True], latency_ms=latency_ms), record=True)
+    found = _speakers_of(record)
+    delay = re.fullmatch(r"Sound Delay (\d+) ms, Over 180 ms", found["why"])
+    assert not found["ok"] and delay and abs(int(delay[1]) - latency_ms) <= 5
+    assert abs(found["offsetMs"] - latency_ms) <= 5 and "speakers" not in found and "silent" not in found["why"]
+
+
 def test_missing_bursts_fail_naming_each_silent_speaker(tmp_path):
     assert _dome(tmp_path, heard=(True, False, False)) == \
         {"SpeakerArray": "1 of 3 speakers heard; silent: right (channel 1), centre (channel 2)"}
@@ -238,7 +256,7 @@ def test_no_recording_a_short_one_or_an_old_one_fails_saying_so(tmp_path):
     assert _dome(tmp_path, recording=False)["SpeakerArray"] == \
         "no recording of the bursts beside the raw rows: Microphone-UltraMic recorded nothing from Go"
     assert _dome(tmp_path, recording=_bursts([True] * 3, seconds=0.5))["SpeakerArray"] == \
-        "the bursts' recording is 0.50 s, 1.08 needed for 3 speakers"
+        "the bursts' recording is 0.50 s, 1.20 needed for 3 speakers"
     raw, wav = tmp_path / "raw.csv", tmp_path / "raw-SpeakerArray.wav"
     then = raw.stat().st_mtime - 3 * 3600
     os.utime(wav, (then, then))
