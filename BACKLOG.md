@@ -16,6 +16,7 @@ History is in `git log`.
 - One workflow per rig kind on its rig list, no device opened by hand (Pip, 16 Nov 2026): `src\dome.bonsai` (`DomeHardware`, `config\task-dome.yml`) and `src\bbox.bonsai` (`BBoxHardware`, `config\task-bbox.yml`).
 - Pulse and Reset are lib's `ManualPulses`; the spouts move by the lick spout stage's own commands.
 - Speakers: heard by the microphone, no person asked (Pip, 13 Dec 2026; it replaced evidence plus person, 15 Nov 2026): one burst per speaker in its own 300 ms slot from Go, the recording judged in Python, every speaker heard to pass and each silent one named.
+- Projector: no person asked and no test pattern (Pip, 13 Dec 2026): the photodiode seeing the sync square shows the picture reaches the screen, so the projector passes on its frame count and its four timing lines.
 - The raw rows go through CoenRigs.Logging's `CsvWriter`.
 - `.bonsai\Setup.ps1` is the same in every task repo: each repo needs its own bootstrap.
 

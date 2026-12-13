@@ -15,7 +15,7 @@ camera: { minRateFraction: 0.98, freeRunningRateFraction: 0.90 }
 # for the next; the judge searches the whole slot and fails a later first burst with its delay. Provisional, until the first dome run's offsetMs and aboveFloorDb in last.json.
 # maxRecordingAgeMinutes: as the microphone's maxBurstAgeMinutes.
 speakerArray: { bandHz: [7000, 9000], minAboveFloorDb: 10, maxLatencyMs: 180, maxRecordingAgeMinutes: 60 }
-projector: { minFrameRate: 55, personConfirms: true }  # frames drawn per second at 60 Hz VSync; then asked at the end: the test pattern fills the screen
+projector: { minFrameRate: 55 }  # frames drawn per second; no person asked: the photodiode seeing the sync square shows the picture reaches the screen (projectorTiming, Pip, 13 Dec 2026)
 # The projector's timing as a closed loop (Pip, 13 Dec 2026), judged by coen_qc_preflight_rig.projector_timing: the sync
 # square white or black on each frame in a pseudo-random pattern, read back by the photodiode. The display mode
 # app-rig-control read (1920x1080 at 240 Hz, its displays.py) names the cause when the loop fails. Bonsai: the frames'
@@ -33,5 +33,5 @@ projectorTiming: { renderHz: 240, minFrameRate: 238, maxDroppedFrames: 0, minMat
 # runs: the mic opened in WASAPI exclusive 48.6 above it, Windows' shared 48 kHz path 4.2. Set it from the first real
 # preflight burst (handoff K:\scratch\handoff-2026-12-02-rig-tests-ultramic.md step A3).
 # minBurstFraction: of the 2 s at rig.yml's rate. maxBurstAgeMinutes: how much older than the raw rows the burst may be
-# (the rows close at the run's end, after the person's answers); an older one is an earlier run's.
+# (the rows close at the run's end); an older one is an earlier run's.
 microphone: { minBufferFraction: 0.98, minBurstFraction: 0.9, maxBurstAgeMinutes: 60, minLevelDb: 3, minUltrasoundDb: 20 }  # buffers per second over 1000 / bufferLengthMs

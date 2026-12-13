@@ -65,9 +65,11 @@ def test_its_task_file_is_the_rig_kind_s(wf):
     assert checks.findtext(W + "TaskPath") == f"..\\config\\{task}"
     doc = yaml.safe_load((ROOT / "config" / task).read_text(encoding="utf-8"))
     assert set(doc) == {"countSeconds", "questions"} and 1 <= doc["countSeconds"] <= 60
+    # Nothing is asked of the person (Pip, 13 Dec 2026): the microphone hears the speakers, the photodiode sees the
+    # projector's square; the judge holds no kind to a person's answer.
+    assert doc["questions"] == {}
     thresholds = yaml.safe_load((ROOT / "config" / "thresholds.yml").read_text(encoding="utf-8"))
-    # A kind a person is asked about is a kind the judge holds to the person's answer, and only on the domes.
-    assert set(doc["questions"]) == ({k for k, v in thresholds.items() if v.get("personConfirms")} if wf.file == "dome.bonsai" else set())
+    assert not [k for k, v in thresholds.items() if "personConfirms" in v]
 
 
 def test_a_stop_ends_headless_bonsai_even_when_its_teardown_is_held_up(wf):
@@ -105,7 +107,6 @@ def test_each_speaker_s_burst_is_sent_once_at_go_and_counted():
     assert _combinator(nodes[take]) == "rx:Take" and nodes[take].findtext(".//" + "{clr-namespace:Bonsai.Reactive;assembly=Bonsai.Core}Count") == "1"
     assert [nodes[a].findtext(W + "Name") for a, b, _ in edges if b == take] == ["ExperimentGo"]
     assert send > zip_
-    assert "speakerArray" not in yaml.safe_load((ROOT / "config" / "task-dome.yml").read_text(encoding="utf-8"))["questions"]
 
 
 def test_the_slots_are_the_judge_s():
@@ -171,14 +172,11 @@ def test_the_launch_id_reaches_the_controller(wf):
     assert lint.launch_id_problems(wf) == []
 
 
-def test_the_test_pattern_fills_the_projector_view():
-    # ProjectorDisplay's view is azimuth -135 to 135 and elevation -22.5 to 82.5 degrees; the question asks whether the
-    # pattern fills the screen, so it is that whole view (it was 120 by 60).
+def test_the_dome_draws_no_test_pattern_for_a_person():
+    # Pip, 13 Dec 2026: the photodiode seeing the sync square shows the picture reaches the screen, so the white test
+    # pattern a person was asked about is gone; the square is the only thing drawn.
     wf = lint.Workflow(ROOT, "dome.bonsai")
-    pattern = next(e for e in wf.root.iter(W + "Expression") if e.findtext(W + "Name") == "TestPattern")
-    (quad,) = [e for e in pattern.iter(W + "Expression") if e.get("Path") == "BonVision:Primitives.DrawQuad.bonsai"]
-    got = [float(quad.findtext(W + k)) for k in ("ExtentX", "ExtentY", "LocationX", "LocationY")]
-    assert got == [135 - -135, 82.5 - -22.5, 0, (82.5 + -22.5) / 2]
+    assert "TestPattern" not in wf.text and "fill the screen" not in wf.text
 
 
 def test_pulse_and_reset_are_the_board_piece_s(wf):

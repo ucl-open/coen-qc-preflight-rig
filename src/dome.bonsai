@@ -11,7 +11,7 @@
                  xmlns:dsp="clr-namespace:Bonsai.Dsp;assembly=Bonsai.Dsp"
                  xmlns:scr="clr-namespace:Bonsai.Scripting.Expressions;assembly=Bonsai.Scripting.Expressions"
                  xmlns="https://bonsai-rx.org/2018/workflow">
-  <Description>The domes' preflight, run from app-rig-control's Preflight page and card as the test mouse: the domes' rig list (CoenRigs.Blocks DomeHardware) opens and readies every device as a task does, no experiment folder (NoExperimentFolder), and the lab's check (CoenRigs.Devices PreflightChecks) counts each rig.yml device from its piece's data (the rig list's taps, CoenRigs.Blocks DomeHardwareTaps) and, from Go, writes the raw rows to RawFile with the questions of TaskPath (config\task-dome.yml). A device that fails as it opens stops the preflight naming it, as it stops a task. Pulse and Reset on BehaviorBoard-Main are the board's ManualPulses piece; the spouts move by the lick spout stage's own commands. From Go each rig.yml speaker plays one burst in its own time slot (SpeakerTest) and the microphone's recording of them is written beside RawFile (SpeakerRecording), so the judge hears which speakers sounded, with no question asked; the projector shows a test pattern (TestPattern), and the microphone's first 2 s from Go are written beside RawFile for the judge (MicrophoneBurst). From Go the sync square is white or black on each frame in a known pattern, and each frame and photodiode event is written beside RawFile with Harp time for the judge to read back (ProjectorTiming). A rig.yml Zapit camera (camera: zapit:, named by zapit.camera) is opened alone by CoenRigs.Zapit ZapitCameraView, which taps it for the check as Camera-Zapit. coen_qc_preflight_rig.judge applies the thresholds.</Description>
+  <Description>The domes' preflight, run from app-rig-control's Preflight page and card as the test mouse: the domes' rig list (CoenRigs.Blocks DomeHardware) opens and readies every device as a task does, no experiment folder (NoExperimentFolder), and the lab's check (CoenRigs.Devices PreflightChecks) counts each rig.yml device from its piece's data (the rig list's taps, CoenRigs.Blocks DomeHardwareTaps) and, from Go, writes the raw rows to RawFile; TaskPath (config\task-dome.yml) asks the person nothing. A device that fails as it opens stops the preflight naming it, as it stops a task. Pulse and Reset on BehaviorBoard-Main are the board's ManualPulses piece; the spouts move by the lick spout stage's own commands. From Go each rig.yml speaker plays one burst in its own time slot (SpeakerTest) and the microphone's recording of them is written beside RawFile (SpeakerRecording), so the judge hears which speakers sounded, with no question asked; the microphone's first 2 s from Go are written beside RawFile for the judge (MicrophoneBurst). From Go the sync square is white or black on each frame in a known pattern, and each frame and photodiode event is written beside RawFile with Harp time for the judge to read back (ProjectorTiming): the photodiode seeing the square is what shows the picture reaches the screen, with no question asked (Pip, 13 Dec 2026). A rig.yml Zapit camera (camera: zapit:, named by zapit.camera) is opened alone by CoenRigs.Zapit ZapitCameraView, which taps it for the check as Camera-Zapit. coen_qc_preflight_rig.judge applies the thresholds.</Description>
   <Workflow>
     <Nodes>
       <Expression xsi:type="ExternalizedMapping">
@@ -266,32 +266,6 @@
             <Edge From="19" To="21" Label="Source1" />
             <Edge From="20" To="21" Label="Source2" />
             <Edge From="21" To="22" Label="Source1" />
-          </Edges>
-        </Workflow>
-      </Expression>
-      <Expression xsi:type="GroupWorkflow">
-        <Name>TestPattern</Name>
-        <Description>A white rectangle over the whole of DomeHardware's projector view (ProjectorDisplay's azimuth -135 to 135 and elevation -22.5 to 82.5 degrees: 270 by 105, centred at 0, 30), drawn on DrawStimuli from Start until the stop, for the question "Does the test pattern fill the screen?".</Description>
-        <Workflow>
-          <Nodes>
-            <Expression xsi:type="SubscribeSubject">
-              <Name>DrawStimuli</Name>
-            </Expression>
-            <Expression xsi:type="IncludeWorkflow" Path="BonVision:Primitives.DrawQuad.bonsai">
-              <ExtentX>270</ExtentX>
-              <ExtentY>105</ExtentY>
-              <LocationX>0</LocationX>
-              <LocationY>30</LocationY>
-              <Layer>0</Layer>
-              <Angle>0</Angle>
-              <ColorR>1</ColorR>
-              <ColorG>1</ColorG>
-              <ColorB>1</ColorB>
-              <ColorA>1</ColorA>
-            </Expression>
-          </Nodes>
-          <Edges>
-            <Edge From="0" To="1" Label="Source1" />
           </Edges>
         </Workflow>
       </Expression>
@@ -633,9 +607,9 @@
       <Edge From="5" To="6" Label="Source1" />
       <Edge From="7" To="9" Label="Source1" />
       <Edge From="8" To="9" Label="Source2" />
+      <Edge From="7" To="12" Label="Source1" />
       <Edge From="7" To="13" Label="Source1" />
-      <Edge From="7" To="14" Label="Source1" />
-      <Edge From="7" To="16" Label="Source1" />
+      <Edge From="7" To="15" Label="Source1" />
     </Edges>
   </Workflow>
 </WorkflowBuilder>
