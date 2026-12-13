@@ -1,5 +1,6 @@
 """The lab rig model on real rig.yml files (each rig's K:\\config\\machines\\<RIG>\\rig.yml, every rig that has a complete one), the plan, and the judge."""
 
+import json
 import re
 from pathlib import Path
 
@@ -186,6 +187,13 @@ def test_every_speaker_heard_passes_with_no_person_asked(tmp_path):
     assert found["heard"] == 3 and [s["speaker"] for s in found["speakers"]] == ["left", "right", "centre"]
     assert [s["channel"] for s in found["speakers"]] == [0, 1, 2] and all(s["heard"] for s in found["speakers"])
     assert abs(found["offsetMs"] - 60) <= 5 and min(s["aboveFloorDb"] for s in found["speakers"]) > 30
+
+
+@pytest.mark.parametrize("heard", [(True, True, True), (True, False, False)])
+def test_the_record_with_the_speakers_heard_is_written_as_json(tmp_path, heard):
+    # BLUE-OPTO-2, 13 Dec 2026: numpy's bool and int64 in the SpeakerArray entry, and no pass record was written.
+    record = _dome(tmp_path, heard=heard, record=True)
+    assert json.loads(json.dumps(record)) == record
 
 
 @pytest.mark.parametrize("latency_ms", [0, 30, 170])

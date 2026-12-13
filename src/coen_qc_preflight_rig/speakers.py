@@ -33,7 +33,9 @@ class Heard:
 
 
 def _db(power: float) -> float:
-    return 10 * np.log10(power + 1e-12)
+    """A plain float: numpy's would make `heard` a numpy bool and its count an int64, which the record's JSON refuses
+    (BLUE-OPTO-2, 13 Dec 2026: no pass record written)."""
+    return float(10 * np.log10(power + 1e-12))
 
 
 def envelope(samples: np.ndarray, rate: int, band: tuple[float, float]) -> np.ndarray:
