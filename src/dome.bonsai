@@ -11,7 +11,7 @@
                  xmlns:dsp="clr-namespace:Bonsai.Dsp;assembly=Bonsai.Dsp"
                  xmlns:scr="clr-namespace:Bonsai.Scripting.Expressions;assembly=Bonsai.Scripting.Expressions"
                  xmlns="https://bonsai-rx.org/2018/workflow">
-  <Description>The domes' preflight, run from app-rig-control's Preflight page and card as the test mouse: the domes' rig list (CoenRigs.Blocks DomeHardware) opens and readies every device as a task does, no experiment folder (NoExperimentFolder), and the lab's check (CoenRigs.Devices PreflightChecks) counts each rig.yml device from its piece's data (the rig list's taps, CoenRigs.Blocks DomeHardwareTaps) and, from Go, writes the raw rows to RawFile with the questions of TaskPath (config\task-dome.yml). A device that fails as it opens stops the preflight naming it, as it stops a task. Pulse and Reset on BehaviorBoard-Main are the board's ManualPulses piece; the spouts move by the lick spout stage's own commands. From Go each rig.yml speaker plays one burst in its own time slot (SpeakerTest) and the microphone's recording of them is written beside RawFile (SpeakerRecording), so the judge hears which speakers sounded, with no question asked; the projector shows a test pattern (TestPattern), and the microphone's first 2 s from Go are written beside RawFile for the judge (MicrophoneBurst). A rig.yml Zapit camera (camera: zapit:, named by zapit.camera) is opened alone by CoenRigs.Zapit ZapitCameraView, which taps it for the check as Camera-Zapit. coen_qc_preflight_rig.judge applies the thresholds.</Description>
+  <Description>The domes' preflight, run from app-rig-control's Preflight page and card as the test mouse: the domes' rig list (CoenRigs.Blocks DomeHardware) opens and readies every device as a task does, no experiment folder (NoExperimentFolder), and the lab's check (CoenRigs.Devices PreflightChecks) counts each rig.yml device from its piece's data (the rig list's taps, CoenRigs.Blocks DomeHardwareTaps) and, from Go, writes the raw rows to RawFile with the questions of TaskPath (config\task-dome.yml). A device that fails as it opens stops the preflight naming it, as it stops a task. Pulse and Reset on BehaviorBoard-Main are the board's ManualPulses piece; the spouts move by the lick spout stage's own commands. From Go each rig.yml speaker plays one burst in its own time slot (SpeakerTest) and the microphone's recording of them is written beside RawFile (SpeakerRecording), so the judge hears which speakers sounded, with no question asked; the projector shows a test pattern (TestPattern), and the microphone's first 2 s from Go are written beside RawFile for the judge (MicrophoneBurst). From Go the sync square is white or black on each frame in a known pattern, and each frame and photodiode event is written beside RawFile with Harp time for the judge to read back (ProjectorTiming). A rig.yml Zapit camera (camera: zapit:, named by zapit.camera) is opened alone by CoenRigs.Zapit ZapitCameraView, which taps it for the check as Camera-Zapit. coen_qc_preflight_rig.judge applies the thresholds.</Description>
   <Workflow>
     <Nodes>
       <Expression xsi:type="ExternalizedMapping">
@@ -456,6 +456,170 @@
       <Expression xsi:type="IncludeWorkflow" Path="CoenRigs.Zapit:ZapitCameraView.bonsai">
         <Description>The Zapit camera, rig.yml's camera: zapit: entry (Camera-Zapit), opened alone: no NI card, laser or galvos, nothing recorded, so on a rig with or without zapit.device. Its frames go to Camera-Zapit.Data, which LiveView streams, and into the check's DeviceTicks through the piece's own PreflightTap, so PreflightChecks' Camera-Zapit row counts them as any camera's. A camera that stops is said once on ZapitCameraError and on stderr, and the preflight goes on. Nothing on a rig whose zapit block names no camera (zapit.camera), and no row. After PreflightChecks (DeviceTicks) and before LiveView, which finds only subjects built before it.</Description>
       </Expression>
+      <Expression xsi:type="GroupWorkflow">
+        <Name>ProjectorTiming</Name>
+        <Description>The projector's timing as a closed loop, for the judge (coen_qc_preflight_rig.projector_timing; Pip, 13 Dec 2026). From Go (ExperimentGo) the sync square, as in the dome tasks (30 by 30 degrees at azimuth +130 and its mirror at -130, elevation -22.5, drawn on DomeHardware's DrawStimuli), is white or black on each frame (ProjectorCode): white for 120 frames, one bit of a 9-bit m-sequence a frame for 511, white for 120 (3.1 s at 240 Hz). Each frame with its number and colour is stamped with Harp time (HarpNow on the clock's Timestamp) and written with each DigitalInputState event of BehaviorBoard-Main (the photodiode on the line rig.yml's wiring names Photodiode) beside RawFile (&lt;RawFile stem&gt;-ProjectorTiming.csv) for 3.5 s (WriteProjectorTiming). The judge reads back which frames reached the screen and the render to light delay from it.</Description>
+        <Workflow>
+          <Nodes>
+            <Expression xsi:type="ExternalizedMapping">
+              <Property Name="Value" DisplayName="RawFile" Description="Where the raw rows go; the timing rows are written beside it." />
+            </Expression>
+            <Expression xsi:type="Combinator">
+              <Combinator xsi:type="StringProperty">
+                <Value>preflight-raw.csv</Value>
+              </Combinator>
+            </Expression>
+            <Expression xsi:type="scr:ExpressionTransform">
+              <scr:Expression>it.Remove(it.LastIndexOf(".")) + "-ProjectorTiming.csv"</scr:Expression>
+            </Expression>
+            <Expression xsi:type="PropertyMapping">
+              <PropertyMappings>
+                <Property Name="FileName" Selector="it" />
+              </PropertyMappings>
+            </Expression>
+            <Expression xsi:type="SubscribeSubject">
+              <Name>DrawStimuli</Name>
+            </Expression>
+            <Expression xsi:type="SubscribeSubject">
+              <Name>ExperimentGo</Name>
+            </Expression>
+            <Expression xsi:type="Combinator">
+              <Description>Each frame from Go with its number and whether the square is white on it.</Description>
+              <Combinator xsi:type="p1:ProjectorCode">
+                <p1:LeadFrames>120</p1:LeadFrames>
+                <p1:CodeFrames>511</p1:CodeFrames>
+                <p1:TailFrames>120</p1:TailFrames>
+              </Combinator>
+            </Expression>
+            <Expression xsi:type="rx:Condition">
+              <Name>White?</Name>
+              <Workflow>
+                <Nodes>
+                  <Expression xsi:type="WorkflowInput">
+                    <Name>Source1</Name>
+                  </Expression>
+                  <Expression xsi:type="scr:ExpressionTransform">
+                    <scr:Expression>Item3</scr:Expression>
+                  </Expression>
+                  <Expression xsi:type="WorkflowOutput" />
+                </Nodes>
+                <Edges>
+                  <Edge From="0" To="1" Label="Source1" />
+                  <Edge From="1" To="2" Label="Source1" />
+                </Edges>
+              </Workflow>
+            </Expression>
+            <Expression xsi:type="MemberSelector">
+              <Selector>Item1</Selector>
+            </Expression>
+            <Expression xsi:type="IncludeWorkflow" Path="BonVision:Primitives.DrawQuad.bonsai">
+              <ExtentX>30</ExtentX>
+              <ExtentY>30</ExtentY>
+              <LocationX>130</LocationX>
+              <LocationY>-22.5</LocationY>
+              <Layer>0</Layer>
+              <Angle>0</Angle>
+              <ColorR>1</ColorR>
+              <ColorG>1</ColorG>
+              <ColorB>1</ColorB>
+              <ColorA>1</ColorA>
+            </Expression>
+            <Expression xsi:type="IncludeWorkflow" Path="BonVision:Primitives.DrawQuad.bonsai">
+              <ExtentX>30</ExtentX>
+              <ExtentY>30</ExtentY>
+              <LocationX>-130</LocationX>
+              <LocationY>-22.5</LocationY>
+              <Layer>0</Layer>
+              <Angle>0</Angle>
+              <ColorR>1</ColorR>
+              <ColorG>1</ColorG>
+              <ColorB>1</ColorB>
+              <ColorA>1</ColorA>
+            </Expression>
+            <Expression xsi:type="rx:Condition">
+              <Name>Black?</Name>
+              <Workflow>
+                <Nodes>
+                  <Expression xsi:type="WorkflowInput">
+                    <Name>Source1</Name>
+                  </Expression>
+                  <Expression xsi:type="scr:ExpressionTransform">
+                    <scr:Expression>!Item3</scr:Expression>
+                  </Expression>
+                  <Expression xsi:type="WorkflowOutput" />
+                </Nodes>
+                <Edges>
+                  <Edge From="0" To="1" Label="Source1" />
+                  <Edge From="1" To="2" Label="Source1" />
+                </Edges>
+              </Workflow>
+            </Expression>
+            <Expression xsi:type="MemberSelector">
+              <Selector>Item1</Selector>
+            </Expression>
+            <Expression xsi:type="IncludeWorkflow" Path="BonVision:Primitives.DrawQuad.bonsai">
+              <ExtentX>30</ExtentX>
+              <ExtentY>30</ExtentY>
+              <LocationX>130</LocationX>
+              <LocationY>-22.5</LocationY>
+              <Layer>0</Layer>
+              <Angle>0</Angle>
+              <ColorR>0</ColorR>
+              <ColorG>0</ColorG>
+              <ColorB>0</ColorB>
+              <ColorA>1</ColorA>
+            </Expression>
+            <Expression xsi:type="IncludeWorkflow" Path="BonVision:Primitives.DrawQuad.bonsai">
+              <ExtentX>30</ExtentX>
+              <ExtentY>30</ExtentY>
+              <LocationX>-130</LocationX>
+              <LocationY>-22.5</LocationY>
+              <Layer>0</Layer>
+              <Angle>0</Angle>
+              <ColorR>0</ColorR>
+              <ColorG>0</ColorG>
+              <ColorB>0</ColorB>
+              <ColorA>1</ColorA>
+            </Expression>
+            <Expression xsi:type="SubscribeSubject">
+              <Name>Timestamp</Name>
+            </Expression>
+            <Expression xsi:type="Combinator">
+              <Description>Each frame, stamped with Harp time as it is drawn.</Description>
+              <Combinator xsi:type="p1:HarpNow" />
+            </Expression>
+            <Expression xsi:type="SubscribeSubject">
+              <Name>BehaviorBoard-Main.Data</Name>
+            </Expression>
+            <Expression xsi:type="Combinator">
+              <Combinator xsi:type="p1:WriteProjectorTiming">
+                <p1:FileName />
+                <p1:RecordSeconds>3.5</p1:RecordSeconds>
+              </Combinator>
+            </Expression>
+          </Nodes>
+          <Edges>
+            <Edge From="0" To="1" Label="Source1" />
+            <Edge From="1" To="2" Label="Source1" />
+            <Edge From="2" To="3" Label="Source1" />
+            <Edge From="4" To="6" Label="Source1" />
+            <Edge From="5" To="6" Label="Source2" />
+            <Edge From="6" To="7" Label="Source1" />
+            <Edge From="7" To="8" Label="Source1" />
+            <Edge From="8" To="9" Label="Source1" />
+            <Edge From="8" To="10" Label="Source1" />
+            <Edge From="6" To="11" Label="Source1" />
+            <Edge From="11" To="12" Label="Source1" />
+            <Edge From="12" To="13" Label="Source1" />
+            <Edge From="12" To="14" Label="Source1" />
+            <Edge From="6" To="16" Label="Source1" />
+            <Edge From="15" To="16" Label="Source2" />
+            <Edge From="16" To="18" Label="Source1" />
+            <Edge From="17" To="18" Label="Source2" />
+            <Edge From="3" To="18" Label="Source3" />
+          </Edges>
+        </Workflow>
+      </Expression>
       <Expression xsi:type="lv:StreamDevices">
         <Name>LiveView</Name>
         <Description>Streams every rig.yml device the pieces publish (their &lt;Device&gt;.Data) to app-rig-control's live view (CoenRigs.LiveView): data on TCP 5556, video on 5558. No experiment folder, so the session key stays ready. Last in the workflow: it finds only subjects built before it.</Description>
@@ -471,6 +635,7 @@
       <Edge From="8" To="9" Label="Source2" />
       <Edge From="7" To="13" Label="Source1" />
       <Edge From="7" To="14" Label="Source1" />
+      <Edge From="7" To="16" Label="Source1" />
     </Edges>
   </Workflow>
 </WorkflowBuilder>
