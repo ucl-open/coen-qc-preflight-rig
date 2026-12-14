@@ -175,7 +175,8 @@ def test_the_launch_id_reaches_the_controller(wf):
 def test_a_white_field_lies_under_the_sync_square():
     # The projector check was measured on a white field over ProjectorDisplay's whole view (azimuth -135 to 135,
     # elevation -22.5 to 82.5); without it GREEN-DOME-1's photodiode never saw the square go dark (13 Dec 2026). It is
-    # asked about by no one, and it subscribes to DrawStimuli before ProjectorTiming, so the square is drawn over it.
+    # asked about by no one. lib-coen-rigs' ProjectorDisplay draws the square on its own layer, above any task's, so the
+    # preflight draws no square: the white field is its one quad.
     wf = lint.Workflow(ROOT, "dome.bonsai")
     assert "TestPattern" not in wf.text and "fill the screen" not in wf.text
     nodes, edges = _top(wf)
@@ -188,8 +189,7 @@ def test_a_white_field_lies_under_the_sync_square():
     (quad,) = [e for e in group.iter(W + "Expression") if e.get("Path") == "BonVision:Primitives.DrawQuad.bonsai"]
     got = [float(quad.findtext(W + k)) for k in ("ExtentX", "ExtentY", "LocationX", "LocationY", "ColorR", "ColorG", "ColorB", "ColorA")]
     assert got == [135 - -135, 82.5 - -22.5, 0, (82.5 + -22.5) / 2, 1, 1, 1, 1]
-    squares = [e for e in nodes[timing].iter(W + "Expression") if e.get("Path") == "BonVision:Primitives.DrawQuad.bonsai"]
-    assert squares and {e.findtext(W + "Layer") for e in squares} == {quad.findtext(W + "Layer")}
+    assert wf.text.count("BonVision:Primitives.DrawQuad.bonsai") == 1 and float(quad.findtext(W + "Layer")) < 450
 
 
 def test_pulse_and_reset_are_the_board_piece_s(wf):
@@ -265,13 +265,16 @@ def _combinator(node):
 
 
 def test_the_projector_s_timing_is_written_beside_raw_file():
-    # Pip, 13 Dec 2026: the sync square, as the dome tasks draw it (coen-dome-decision-making: 30 by 30 at azimuth +130
-    # and -130, elevation -22.5, a black and a white quad each), white or black on each frame from Go in a known
-    # pattern (ProjectorCode); each frame Harp-stamped, with the board's DigitalInputState, into
-    # <RawFile stem>-ProjectorTiming.csv, the file the judge reads back (projector_timing).
+    # Pip, 13 Dec 2026: lib-coen-rigs' sync square (ProjectorDisplay draws it; SyncSquare true white) white or black on
+    # each frame from Go in a known pattern: in each DrawStimuli tick ProjectorCode gives the bit and it goes straight
+    # into SyncSquare, drawn on that frame. ProjectorCode never completes (a multicast passes completion to its subject).
+    # The lib's frame rows (ProjectorFrames, Harp-stamped by the lib) from the pattern's first frame, with the board's
+    # DigitalInputState, go into <RawFile stem>-ProjectorTiming.csv, the file the judge reads back (projector_timing):
+    # the preflight has no experiment folder, so the lib's Projector-Display_Frames log is never written.
     from coen_qc_preflight_rig import projector_timing
 
     wf = lint.Workflow(ROOT, "dome.bonsai")
+    assert not [e for e in wf.root.iter() if (e.get(XSI) or "").endswith(":HarpNow")]  # the lib stamps the frames
     group = next(e for e in wf.root.iter(W + "Expression") if e.findtext(W + "Name") == "ProjectorTiming")
     nodes, edges = lint.nodes_and_edges(group.find(W + "Workflow"))
     names = [n.findtext(W + "Name") for n in nodes]
@@ -279,27 +282,24 @@ def test_the_projector_s_timing_is_written_beside_raw_file():
     assert {names[a]: label for a, b, label in edges if b == code} == {"DrawStimuli": "Source1", "ExperimentGo": "Source2"}
     got = {c.tag.split("}")[1]: int(c.text) for c in nodes[code].find(W + "Combinator")}
     assert got == {"LeadFrames": 120, "CodeFrames": 511, "TailFrames": 120}
-    quads = {}
-    for cond in (i for i, n in enumerate(nodes) if n.get(XSI) == "rx:Condition"):
-        test = next(e.findtext(SCR + "Expression") for e in nodes[cond].iter(W + "Expression") if e.get(XSI) == "scr:ExpressionTransform")
-        (item1,) = [b for a, b, _ in edges if a == cond]
-        assert (code, cond, "Source1") in edges and nodes[item1].findtext(W + "Selector") == "Item1"
-        quads[test] = [nodes[b] for a, b, _ in edges if a == item1]
-    assert set(quads) == {"Item3", "!Item3"}
-    for test, colour in (("Item3", 1), ("!Item3", 0)):  # white when Item3, black otherwise
-        assert sorted(float(q.findtext(W + "LocationX")) for q in quads[test]) == [-130, 130]
-        for q in quads[test]:
-            assert q.get("Path") == "BonVision:Primitives.DrawQuad.bonsai"
-            assert [float(q.findtext(W + k)) for k in ("ExtentX", "ExtentY", "LocationY", "ColorR", "ColorG", "ColorB")] == \
-                [30, 30, -22.5, colour, colour, colour]
+    (send,) = [b for a, b, _ in edges if a == code]
+    assert (nodes[send].get(XSI), names[send]) == ("MulticastSubject", "SyncSquare")
+    assert not [e for e in wf.root.iter(W + "Expression") if (e.get(XSI) or "").startswith("rx:") and (e.get(XSI) or "").endswith("Subject")
+                and e.findtext("{clr-namespace:Bonsai.Reactive;assembly=Bonsai.Core}Name") == "SyncSquare"]
+    cs = (ROOT / "src" / "Extensions" / "Preflight.cs").read_text(encoding="utf-8")
+    assert ".Concat(Observable.Never<bool>())" in cs and "class HarpNow" not in cs
     (writer,) = [i for i, n in enumerate(nodes) if _combinator(n) == "p1:WriteProjectorTiming"]
     feeds = {label: a for a, b, label in edges if b == writer}
     assert set(feeds) == {"Source1", "Source2", "Source3"}
     assert names[feeds["Source2"]] == f"{projector_timing.BOARD}.Data"
-    stamp = feeds["Source1"]  # each frame stamped on the Harp clock
-    assert _combinator(nodes[stamp]) == "p1:HarpNow"
-    assert {(names[a] or a, label) for a, b, label in edges if b == stamp} == {(code, "Source1"), ("Timestamp", "Source2")}
-    assert names.count("ExperimentGo") == 1
+    row = feeds["Source1"]  # the lib's rows as (harpTime, frameNumber, syncSquareWhite)
+    assert nodes[row].findtext(W + "Selector") == "Seconds,Value.FrameNumber,Value.SyncSquareWhite"
+    (skip,) = [a for a, b, _ in edges if b == row]
+    assert _combinator(nodes[skip]) == "rx:SkipUntil"
+    assert {(names[a] or a, label) for a, b, label in edges if b == skip} == {("ProjectorFrames", "Source1"), ("ExperimentGo", "Source2")}
+    # SkipUntil drops its trigger after the first value: on the multicast it would send one bit. The multicast feeds nothing.
+    assert not [b for a, b, _ in edges if a == send]
+    assert names.count("ExperimentGo") == 2
     text = ET.tostring(group, encoding="unicode").replace("&quot;", '"')
     assert 'it.Remove(it.LastIndexOf(".")) + "-ProjectorTiming.csv"' in text
     assert projector_timing.recording_path(Path("C:/c/preflight/raw.csv")).name == "raw-ProjectorTiming.csv"

@@ -127,6 +127,24 @@ def test_a_dome_at_240_hz_passes_every_line(tmp_path, per_cycle):
     assert light["earliestMs"] <= 18 <= light["latestMs"] and abs(light["medianMs"] - 18) <= 1000 / 240 / 2 + 0.3
 
 
+def test_black_frames_before_the_pattern_s_white_lead_are_dropped(tmp_path):
+    # lib-coen-rigs' ProjectorFrames rows of frames drawn just before Go can reach the recording first, black (SyncSquare's
+    # level before the preflight sends); read drops every frame before the first white one, so the judge is unchanged.
+    raw = tmp_path / "raw.csv"
+    path = pt.recording_path(raw)
+    recording(path)
+    head, body = path.read_text(encoding="utf-8").split("\n", 1)
+    first = min(float(r.split(",")[1]) for r in body.splitlines() if r.startswith("frame,"))
+    early = "".join(f"frame,{first - k / 240:.6f},0,{-k}\n" for k in (3, 2, 1))
+    path.write_text(head + "\n" + early + body, encoding="utf-8")
+    rec = pt.read(path)
+    assert rec.frames[0][1] == 0 and rec.frames[0][2] == 1
+    display(pt.display_path(raw))
+    raw.write_text("device,measure,value,detail\n", encoding="utf-8")
+    lines = pt.judge(raw, rig.load(FIXTURES / "GREEN-DOME-1.yml"), LIMITS)
+    assert _failed(lines) == set() and lines["bonsai"]["dropped"] == 0, lines
+
+
 @pytest.mark.parametrize("per_cycle", [1, 3])
 @pytest.mark.parametrize("offset_ms", [0.0, 2.1, 4.0, 6.5, 8.2])
 def test_any_phase_of_the_light_against_the_frames_passes(tmp_path, per_cycle, offset_ms):
