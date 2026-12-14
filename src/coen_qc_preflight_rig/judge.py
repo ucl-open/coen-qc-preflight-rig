@@ -10,7 +10,8 @@ declares must report, and nothing else may: a missing or extra device fails the 
 wrong branches never passes. A projector is also held to its timing (`projector_timing`: the sync square read back
 through the photodiode, `ProjectorTiming.csv`, and the display mode, `Display.json`), each layer its own line in its
 entry's `timing`: the photodiode seeing the square is what shows the picture reaches the screen. A file missing from
-the folder is not recorded: every file in it is the check's own, so none is held to an age.
+the folder is not recorded: every file in it is the check's own, so none is held to an age. The verdict of the check
+alone is written beside its files as `record.json`, its history: app-rig-control keeps and prunes by it.
 """
 
 import csv
@@ -76,6 +77,13 @@ RAW = "raw.csv"  # the lib's rows, written whole once the check is done
 
 def raw_path(check: Path) -> Path:
     return Path(check) / RAW
+
+
+RECORD = "record.json"  # the verdict of this check alone, kept with it (last.json is overwritten and merged into)
+
+
+def record_path(check: Path) -> Path:
+    return Path(check) / RECORD
 
 
 def burst_path(check: Path, device: str) -> Path:

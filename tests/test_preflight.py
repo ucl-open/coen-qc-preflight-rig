@@ -545,6 +545,27 @@ def test_the_judge_draws_each_recorded_device_into_the_check_s_folder(tmp_path):
     assert all((out.parent / p).stat().st_size > 10_000 for p in plots.values())
 
 
+def test_a_full_check_writes_its_own_verdict_into_its_folder(tmp_path):
+    out = tmp_path / "preflight" / "last.json"
+    rig_yml, check = _dome_run(out.parent / "checks" / "20261214-193005")
+    assert _cli(rig_yml, check, out) == 0
+    assert json.loads(judge.record_path(check).read_text(encoding="utf-8")) == json.loads(out.read_text(encoding="utf-8"))
+
+
+def test_a_retest_writes_its_fresh_verdict_before_the_merge(tmp_path):
+    out = tmp_path / "preflight" / "last.json"
+    checks = out.parent / "checks"
+    rig_yml, full_check = _dome_run(checks / "20261214-193005")
+    assert _cli(rig_yml, full_check, out) == 0
+    full_own = judge.record_path(full_check).read_text(encoding="utf-8")
+    _, again = _dome_run(checks / "20261214-193100", [("Projector", "frames", "50", ""), ("Projector", "seconds", "5", "")])
+    assert _cli(rig_yml, again, out, "--only", "Projector", "--previous", str(out)) == 1
+    own = json.loads(judge.record_path(again).read_text(encoding="utf-8"))
+    assert own["checks"] == ["20261214-193100"] and not own["passed"] and "retested" not in own
+    assert [d["device"] for d in own["devices"]] == ["Projector"], "this check's devices alone"
+    assert judge.record_path(full_check).read_text(encoding="utf-8") == full_own, "the full check's own verdict stands"
+
+
 def test_a_folder_without_raw_csv_is_not_judged(tmp_path, capsys):
     out = tmp_path / "preflight" / "last.json"
     rig_yml, check = _dome_run(out.parent / "checks" / "20261214-193005")
@@ -599,3 +620,5 @@ def test_a_retest_without_a_record_it_can_stand_on_is_refused(tmp_path, capsys, 
     assert _cli(rig_yml, check, out, "--only", "Projector", "--previous", str(previous)) == 2
     assert capsys.readouterr().err.startswith(f"a full Preflight Check is needed: {reason}")
     assert not out.parent.exists(), "nothing written"
+    assert json.loads(judge.record_path(check).read_text(encoding="utf-8"))["checks"] == ["20261214-193005"], \
+        "the refused retest leaves the check's own verdict as its full judgement wrote it"

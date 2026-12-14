@@ -46,6 +46,7 @@ def main(argv: list[str] | None = None) -> int:
         if only is not None:
             judge.retest(a.previous, record)  # refused before any plot is written
         plots.draw(record, a.rig_yml, a.check, a.thresholds)
+        judge.write(record, judge.record_path(a.check))  # this check's own verdict, before a retest merges it
         if only is not None:
             record = judge.retest(a.previous, record)
     except judge.FullCheckNeeded as error:
