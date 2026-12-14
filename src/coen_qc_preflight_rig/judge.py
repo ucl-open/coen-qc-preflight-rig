@@ -234,15 +234,22 @@ def check_commit(clone: Path) -> str:
     return done.stdout.strip() if done.returncode == 0 else ""
 
 
-def judge(rig_yml: Path, raw: Path, thresholds: Path, rig_name: str, commit: str) -> dict:
+def judge(rig_yml: Path, raw: Path, thresholds: Path, rig_name: str, commit: str, only: list[str] | None = None) -> dict:
     """The pass record: what the app-rig-control gate reads. Dated by the raw file, when it was measured, so a
-    file left from an earlier run is never a fresh pass."""
+    file left from an earlier run is never a fresh pass. only: a retest's devices (the workflow's Devices), the only
+    ones judged, so the others' absence fails nothing."""
     rig = load(rig_yml)
     limits = yaml.safe_load(Path(thresholds).read_text(encoding="utf-8")) or {}
     rows = read_raw(raw)
     planned = plan(rig)
+    judged = planned
+    if only:
+        unknown = [name for name in only if name not in {d.name for d in planned}]
+        if unknown:
+            raise FullCheckNeeded(f"rig.yml has no {', '.join(unknown)}")
+        judged = [d for d in planned if d.name in only]
     devices = []
-    for device in planned:
+    for device in judged:
         found = {}
         if device.kind == "speakerArray":  # heard by the microphone, its bursts' recording its report
             why, found = speaker_verdict(device, planned, rows, limits.get(device.kind) or {}, raw)
@@ -251,7 +258,7 @@ def judge(rig_yml: Path, raw: Path, thresholds: Path, rig_name: str, commit: str
         devices.append({"device": device.name, "ok": not why, "why": why, **found})
     for extra in sorted(set(rows) - {d.name for d in planned}):
         devices.append({"device": extra, "ok": False, "why": "checked, but rig.yml does not declare it"})
-    for device, entry in zip(planned, devices):
+    for device, entry in zip(judged, devices):
         if device.kind == "projector":  # where its latency comes from, each layer its own line (Pip, 13 Dec 2026)
             add_timing(entry, projector_timing.judge(raw, rig, limits["projectorTiming"]))
     return {
@@ -262,6 +269,34 @@ def judge(rig_yml: Path, raw: Path, thresholds: Path, rig_name: str, commit: str
         "checkCommit": commit,
         "devices": devices,
     }
+
+
+class FullCheckNeeded(Exception):
+    """Why a retest cannot stand on the last record: the app asks for a full Preflight Check."""
+
+
+def retest(previous: Path, fresh: dict) -> dict:
+    """The last record with the retested devices' entries replaced by the fresh ones (each with `retestedAt`, when
+    they were measured), `passed` recomputed, `retested` accumulating the names, and the full check's `at`,
+    `rigYmlSha256` and `checkCommit` kept, so a retest never extends the 18 h window (Pip, 14 Dec 2026). Refused
+    when the last record is missing or unreadable, or was made against another rig.yml or another check."""
+    try:
+        last = json.loads(Path(previous).read_text(encoding="utf-8"))
+        entries = list(last["devices"])
+        last["at"]
+    except FileNotFoundError:
+        raise FullCheckNeeded(f"there is no earlier record ({previous})") from None
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise FullCheckNeeded(f"the earlier record does not read ({error})") from None
+    if last.get("rigYmlSha256") != fresh["rigYmlSha256"]:
+        raise FullCheckNeeded("rig.yml has changed since the last full check")
+    if last.get("checkCommit") != fresh["checkCommit"]:
+        raise FullCheckNeeded("the check has changed since the last full check")
+    new = {d["device"]: {**d, "retestedAt": fresh["at"]} for d in fresh["devices"]}
+    merged = [new.pop(d["device"], d) for d in entries] + list(new.values())
+    retested = list(last.get("retested") or [])
+    retested += [d["device"] for d in fresh["devices"] if d["device"] not in retested]
+    return {**last, "passed": bool(merged) and all(d["ok"] for d in merged), "devices": merged, "retested": retested}
 
 
 def write(record: dict, out: Path) -> None:

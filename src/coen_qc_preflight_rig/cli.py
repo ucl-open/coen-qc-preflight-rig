@@ -1,10 +1,12 @@
-"""coen-qc-preflight-rig plan <rig.yml> | judge <rig.yml> <raw.csv> <out.json> --rig NAME [--commit SHA]."""
+"""coen-qc-preflight-rig plan <rig.yml> | judge <rig.yml> <raw.csv> <out.json> --rig NAME [--commit SHA]
+[--only A,B --previous <last.json>]."""
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
-from coen_qc_preflight_rig import judge, plan, rig
+from coen_qc_preflight_rig import judge, plan, plots, rig
 
 REPO = Path(__file__).resolve().parents[2]
 THRESHOLDS = REPO / "config" / "thresholds.yml"
@@ -23,13 +25,29 @@ def main(argv: list[str] | None = None) -> int:
     sj.add_argument("--commit", default=None,
                     help="the check's version; by default the last commit that changed src or config, as app-rig-control reads it")
     sj.add_argument("--thresholds", type=Path, default=THRESHOLDS)
+    sj.add_argument("--only", default=None, help="a retest: the devices judged, by rig.yml name separated by commas")
+    sj.add_argument("--previous", type=Path, default=None, help="a retest: the record whose entries it replaces")
     a = p.parse_args(argv)
+    if a.cmd == "judge" and (a.only is None) != (a.previous is None):
+        p.error("--only and --previous go together")
     if a.cmd == "plan":
         for d in plan.plan(rig.load(a.rig_yml)):
             print(d.name)
         return 0
     commit = a.commit if a.commit is not None else judge.check_commit(REPO)
-    record = judge.judge(a.rig_yml, a.raw, a.thresholds, a.rig, commit)
+    only = [n.strip() for n in a.only.split(",") if n.strip()] if a.only is not None else None
+    try:
+        if only is not None and not only:
+            raise judge.FullCheckNeeded("--only names no device")
+        record = judge.judge(a.rig_yml, a.raw, a.thresholds, a.rig, commit, only)
+        if only is not None:
+            judge.retest(a.previous, record)  # refused before any plot is written
+        plots.draw(record, a.rig_yml, a.raw, a.thresholds, a.out)
+        if only is not None:
+            record = judge.retest(a.previous, record)
+    except judge.FullCheckNeeded as error:
+        print(f"a full Preflight Check is needed: {error}", file=sys.stderr)
+        return 2
     judge.write(record, a.out)
     print(json.dumps(record, indent=2))
     return 0 if record["passed"] else 1

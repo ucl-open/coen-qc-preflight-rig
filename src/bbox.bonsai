@@ -70,6 +70,7 @@
       <Expression xsi:type="ExternalizedMapping">
         <Property Name="RawFile" Description="Where the raw rows go; a launch property." />
         <Property Name="TaskPath" Description="The task file app-rig-control writes at Go: config\task-bbox.yml with the form's edits." />
+        <Property Name="Devices" Description="The devices this run checks, by rig.yml name separated by commas (a retest); empty checks every device. Every device opens either way." />
       </Expression>
       <Expression xsi:type="IncludeWorkflow" Path="CoenRigs.Devices:PreflightChecks.bonsai">
         <RawFile>preflight-raw.csv</RawFile>
