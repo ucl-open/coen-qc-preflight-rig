@@ -216,11 +216,14 @@ def test_a_frame_lost_or_doubled_on_the_way_to_the_screen_is_a_slip_accepted(tmp
     assert abs(lines["light"]["medianMs"] - 18) <= 1.5 * 1000 / 240 + 0.3
 
 
+# More slips than maxSlips (4), each in a stretch of its own
+SLIPS_OVER_MAX = (40, 110, 180, 250, 320, 390, 460)
+
+
 @pytest.mark.parametrize("per_cycle", [1, 3])
 @pytest.mark.parametrize("kind", ["drop", "double"])
 def test_more_slips_than_max_slips_fail_the_photodiode(tmp_path, per_cycle, kind):
-    lines = _lines(tmp_path, per_cycle=per_cycle, slip=[(kind, LEAD + 70), (kind, LEAD + 200), (kind, LEAD + 330),
-                                                        (kind, LEAD + 450)])
+    lines = _lines(tmp_path, per_cycle=per_cycle, slip=[(kind, LEAD + k) for k in SLIPS_OVER_MAX])
     assert _failed(lines) == {"photodiode"} and lines["light"]["ok"] is None, lines["photodiode"]
     assert "missing or doubled" in lines["photodiode"]["why"] and lines["photodiode"]["fault"] == "mismatch"
     assert lines["photodiode"]["slips"] > LIMITS["maxSlips"]
@@ -337,7 +340,7 @@ def test_a_pulse_lit_through_the_pattern_is_dropped_and_the_rest_pass(tmp_path):
 
 
 def test_a_blind_pulse_hides_no_lost_frame(tmp_path):
-    lines = _lines(tmp_path, per_cycle=3, blind=(1,), slip=[("drop", LEAD + k) for k in (70, 200, 330, 450)])
+    lines = _lines(tmp_path, per_cycle=3, blind=(1,), slip=[("drop", LEAD + k) for k in SLIPS_OVER_MAX])
     assert _failed(lines) == {"photodiode"} and lines["photodiode"]["fault"] == "mismatch"
     one = _lines(tmp_path, per_cycle=3, blind=(1,), slip=("drop", LEAD + 300))
     assert one["photodiode"]["slips"] >= 1  # one slip seen, and accepted
