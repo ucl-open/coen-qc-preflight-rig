@@ -323,7 +323,77 @@ def bonsai_line(rec: Recording, limits: dict) -> dict:
                  renderHz=hz)
 
 
-def loop_lines(rec: Recording, edges: list[float], limits: dict) -> tuple[dict, dict]:
+LEVEL_MIN_SHARE = 0.65  # a line high this much more (or less) while the square is black than white is a level sensor
+
+
+def level_lines(rec: Recording, bit: int, limits: dict, first: int, last: int, grid: list[float]) -> tuple[dict, dict] | None:
+    """A photodiode whose line is a level, not the DLP's pulses (GREEN-DOME-2, 14 Dec 2026: its module holds the line
+    high while the square is black and low while it is white): its level read at each frame's middle on screen against
+    the frame's colour, each stretch at its own delay, as loop_lines reads pulses. None when the line does not follow
+    the square either way."""
+    mask = 1 << bit
+    times = [t for t, _ in rec.di]
+    levels = [bool(v & mask) for _, v in rec.di]
+    if len(times) < 2:
+        return None
+    hz, search, windows = limits["renderHz"], limits["searchMs"] / 1000, limits["windows"]
+    frames = list(range(first, last + 1))
+    white = [bool(rec.frames[i][2]) for i in frames]
+    bounds = [first + (last - first + 1) * w // windows for w in range(windows + 1)]
+    steps = int(round(search / STEP_S))
+    hits = [[0] * (steps + 1) for _ in range(windows)]  # level == white, per window and delay
+    counts = [0] * windows
+    for w in range(windows):
+        counts[w] = bounds[w + 1] - bounds[w]
+    for step in range(steps + 1):
+        d = step * STEP_S + 0.5 / hz
+        for k, i in enumerate(frames):
+            j = bisect.bisect_right(times, grid[i] + d) - 1
+            if j >= 0 and levels[j] == white[k]:
+                w = min((i - first) * windows // (last - first + 1), windows - 1)
+                hits[w][step] += 1
+    total = [sum(h[s] for h in hits) for s in range(steps + 1)]
+    n = len(frames)
+    direct, inverse = max(total), n - min(total)
+    inverted = inverse > direct
+    if max(direct, inverse) < LEVEL_MIN_SHARE * n:
+        return None
+    if inverted:
+        hits = [[counts[w] - x for x in h] for w, h in enumerate(hits)]
+    own = []
+    for w in range(windows):
+        c = [counts[w]] * (steps + 1)
+        wa, wb, s = plateau(hits[w], c)
+        own.append((s, (wa + wb) / 2 * STEP_S * 1000 + 500 / hz, wa * STEP_S * 1000 + 500 / hz,
+                    wb * STEP_S * 1000 + 500 / hz))
+    good = [o for o in own if o[0] >= limits["minWindowMatch"]]
+    if len(good) * 2 < len(own):  # not a level that follows the square: the pulse reading says why
+        return None
+    slips = len(own) - len(good) + sum(abs(y[1] - x[1]) > 500 / hz for x, y in pairwise(own)
+                                       if x[0] >= limits["minWindowMatch"] and y[0] >= limits["minWindowMatch"])
+    share = statistics.fmean(o[0] for o in good) if good else 0.0
+    numbers = {"sensor": "level, inverted" if inverted else "level", "windowMatch": [round(o[0], 3) for o in own],
+               "slips": slips, "frames": n}
+    whys = []
+    if share < limits["minMatch"]:
+        whys.append(f"the photodiode's level matched the frames drawn in {len(good)} of {len(own)} stretches of the "
+                    f"pattern, {share:.0%} of their frames, {limits['minMatch']:.0%} needed: frames missing or doubled")
+    elif slips > limits["maxSlips"]:
+        whys.append(f"{slips} frames missing or doubled on the way to the screen, {limits['maxSlips']} at most")
+    note = ("its photodiode gives a level, " + ("high on black (inverted), " if inverted else "")
+            + "not the DLP's light pulses: read as a level; the lab's other domes' sensors give pulses")
+    photodiode = _line(not whys, "; ".join(whys), fault="mismatch" if whys else "", note=note, **numbers)
+    if whys:
+        return photodiode, _line(None, "not measured: the pattern was not read back")
+    mids = [o[1] for o in good]
+    delay = statistics.median(mids)
+    worst = limits["maxRenderToLightMs"]
+    return photodiode, _line(delay <= worst, "" if delay <= worst else f"median {delay:.0f} ms, {worst} at most",
+                             medianMs=round(delay, 1), earliestMs=round(min(o[2] for o in good), 1),
+                             latestMs=round(max(o[3] for o in good), 1))
+
+
+def loop_lines(rec: Recording, edges: list[float], limits: dict, bit: int | None = None) -> tuple[dict, dict]:
     """The photodiode's line (the pattern read back) and the light's (the render to light delay)."""
     unmeasured = _line(None, "not measured: the pattern was not read back")
     tol = limits["pulseToleranceMs"] / 1000
@@ -336,6 +406,8 @@ def loop_lines(rec: Recording, edges: list[float], limits: dict) -> tuple[dict, 
     grid = frame_grid([t for t, _, _ in rec.frames], limits["renderHz"])
     lead = [e for e in edges if grid[0] <= e < grid[first]]
     light = learn_light(lead, tol)
+    if light is None and bit is not None and (level := level_lines(rec, bit, limits, first, last, grid)):
+        return level  # a level sensor (GREEN-DOME-2's), read as a level
     if light is None and len(lead) < MIN_LEAD_PULSES:  # GREEN-DOME-2, 13 Dec 2026: pulses only on black frames
         later = sum(e >= grid[first] for e in edges)
         return _line(False, f"no light while the square was white before the pattern ({len(lead)} pulses), yet "
@@ -426,7 +498,7 @@ def judge(raw: Path, rig, limits: dict) -> dict:
                                     fault="no line")
         lines["light"] = _line(None, "not measured: no photodiode")
         return lines
-    lines["photodiode"], lines["light"] = loop_lines(rec, rising_edges(rec.di, bit), limits)
+    lines["photodiode"], lines["light"] = loop_lines(rec, rising_edges(rec.di, bit), limits, bit)
     if lines["photodiode"]["ok"] is False and lines["display"]["ok"] is False and lines["display"]["mode"]:
         lines["photodiode"]["why"] += f" (the display runs at {lines['display']['mode']})"
     return lines
