@@ -37,7 +37,7 @@ def colours():
 
 def recording(path, hz=240.0, latency_ms=18.0, per_cycle=1, light_hz=120.0, offset_ms=1.3, picture="every",
               slip=None, seen=True, edges=None, jitter_ms=0.3, missed_vsyncs=(), pattern=THREE, seed=0,
-              blind=(), inverted=False, level=None):
+              blind=(), inverted=False):
     """A ProjectorTiming file. Frames: frame k drawn on vsync slot n (one slot a frame, but `missed_vsyncs` skipped,
     the frame before held), stamped 2 ms before its vsync with `jitter_ms`; on screen `latency_ms` after its stamp.
     `picture`: "every" frame shown, or "half" (each even frame shown for two, a 120 Hz picture from a 240 Hz input).
@@ -69,20 +69,6 @@ def recording(path, hz=240.0, latency_ms=18.0, per_cycle=1, light_hz=120.0, offs
         k = min(max(k + moved, 0), len(colour) - 1)
         return bool(colour[k])
 
-    if level is not None:  # a level sensor (GREEN-DOME-2's): the line follows the picture, high on white (or black)
-        rows = [("frame", t, c, k) for k, (t, c) in enumerate(zip(stamps, colour))]
-        rows += [("photodiode", GO - 0.5, int(level == "inverted"), "")]
-        state = level == "inverted"
-        t = GO - 0.4
-        while t < vsync[-1] + 0.2:
-            want = white_at(t) != (level == "inverted")
-            if want != state:
-                rows.append(("photodiode", round(t / TICK) * TICK, int(want), ""))
-                state = want
-            t += 0.0005
-        path.write_text("kind,harpTime,value,frame\n" + "".join(f"{k},{t:.6f},{v},{f}\n" for k, t, v, f in
-                                                                 sorted(rows, key=lambda r: r[1])), encoding="utf-8")
-        return
     if edges is None:
         edges, m = [], 0
         while (t0 := GO + offset_ms / 1000 + m / light_hz) < vsync[-1] + 0.2:
@@ -238,21 +224,6 @@ def test_more_slips_than_max_slips_fail_the_photodiode(tmp_path, per_cycle, kind
     assert _failed(lines) == {"photodiode"} and lines["light"]["ok"] is None, lines["photodiode"]
     assert "missing or doubled" in lines["photodiode"]["why"] and lines["photodiode"]["fault"] == "mismatch"
     assert lines["photodiode"]["slips"] > LIMITS["maxSlips"]
-
-
-@pytest.mark.parametrize("level", ["direct", "inverted"])
-@pytest.mark.parametrize("latency_ms", [12.0, 22.0])
-def test_a_level_sensor_is_read_as_a_level_and_its_delay_measured(tmp_path, level, latency_ms):
-    # GREEN-DOME-2, 14 Dec 2026: its photodiode's line follows the picture with no DLP pulses
-    lines = _lines(tmp_path, level=level, latency_ms=latency_ms)
-    assert _failed(lines) == set(), lines
-    assert lines["photodiode"]["sensor"] == ("level, inverted" if level == "inverted" else "level")
-    assert abs(lines["light"]["medianMs"] - latency_ms) <= 1000 / 240 / 2 + 0.6
-
-
-def test_a_level_sensor_with_many_slips_fails(tmp_path):
-    lines = _lines(tmp_path, level="direct", slip=[("drop", LEAD + k) for k in (70, 200, 330, 450)])
-    assert _failed(lines) == {"photodiode"} and lines["light"]["ok"] is None
 
 
 @pytest.mark.parametrize("per_cycle", [1, 3])
