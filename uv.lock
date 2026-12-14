@@ -31,6 +31,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "coen-rigs" },
+    { name = "matplotlib" },
     { name = "numpy" },
     { name = "pyyaml" },
 ]
@@ -43,6 +44,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "coen-rigs", url = "https://github.com/Coen-Lab/lib-coen-rigs/releases/download/v1.9.0/coen_rigs-1.9.0-py3-none-any.whl" },
+    { name = "matplotlib", specifier = ">=3.11.2" },
     { name = "numpy" },
     { name = "pyyaml" },
 ]

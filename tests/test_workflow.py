@@ -2,6 +2,7 @@
 (src\\dome.bonsai, DomeHardware) and the behaviour boxes' (src\\bbox.bonsai, BBoxHardware), each its rig list, the lab's
 check (CoenRigs.Devices PreflightChecks) and its task file, never a device opened by hand (Pip, 16 Nov 2026)."""
 
+import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -105,7 +106,7 @@ def test_each_speaker_s_burst_is_sent_once_at_go_and_counted():
     (zip_,) = [i for i, n in enumerate(nodes) if _combinator(n) == "rx:Zip" and any(b == i and nodes[a].findtext(W + "Name") == "TestSounds" for a, b, _ in edges)]
     (take,) = [a for a, b, label in edges if b == zip_ and label == "Source1"]
     assert _combinator(nodes[take]) == "rx:Take" and nodes[take].findtext(".//" + "{clr-namespace:Bonsai.Reactive;assembly=Bonsai.Core}Count") == "1"
-    assert [nodes[a].findtext(W + "Name") for a, b, _ in edges if b == take] == ["ExperimentGo"]
+    assert [nodes[a].findtext(W + "Name") for a, b, _ in edges if b == take] == ["SpeakerArrayGo"]
     assert send > zip_
 
 
@@ -141,7 +142,7 @@ def test_the_microphone_s_recording_of_the_speakers_is_written_beside_raw_file()
     names = [n.findtext(W + "Name") for n in nodes]
     (writer,) = [i for i, n in enumerate(nodes) if _combinator(n) == "bau:AudioWriter"]
     assert {label for a, b, label in edges if b == writer} == {"Source1", "Source2", "Source3"}
-    assert "Microphone-UltraMic.Data" in names and names.count("ExperimentGo") == 2
+    assert "Microphone-UltraMic.Data" in names and names.count("SpeakerArrayGo") == 2
     text = ET.tostring(group, encoding="unicode").replace("&quot;", '"')
     assert 'it.Remove(it.LastIndexOf(".")) + "-SpeakerArray.wav"' in text
     assert f"DueTime>PT{speakers.RECORD_SECONDS}S</" in text
@@ -279,7 +280,7 @@ def test_the_projector_s_timing_is_written_beside_raw_file():
     nodes, edges = lint.nodes_and_edges(group.find(W + "Workflow"))
     names = [n.findtext(W + "Name") for n in nodes]
     (code,) = [i for i, n in enumerate(nodes) if _combinator(n) == "p1:ProjectorCode"]
-    assert {names[a]: label for a, b, label in edges if b == code} == {"DrawStimuli": "Source1", "ExperimentGo": "Source2"}
+    assert {names[a]: label for a, b, label in edges if b == code} == {"DrawStimuli": "Source1", "ProjectorGo": "Source2"}
     got = {c.tag.split("}")[1]: int(c.text) for c in nodes[code].find(W + "Combinator")}
     assert got == {"LeadFrames": 120, "CodeFrames": 511, "TailFrames": 120}
     (send,) = [b for a, b, _ in edges if a == code]
@@ -296,10 +297,10 @@ def test_the_projector_s_timing_is_written_beside_raw_file():
     assert nodes[row].findtext(W + "Selector") == "Seconds,Value.FrameNumber,Value.SyncSquareWhite"
     (skip,) = [a for a, b, _ in edges if b == row]
     assert _combinator(nodes[skip]) == "rx:SkipUntil"
-    assert {(names[a] or a, label) for a, b, label in edges if b == skip} == {("ProjectorFrames", "Source1"), ("ExperimentGo", "Source2")}
+    assert {(names[a] or a, label) for a, b, label in edges if b == skip} == {("ProjectorFrames", "Source1"), ("ProjectorGo", "Source2")}
     # SkipUntil drops its trigger after the first value: on the multicast it would send one bit. The multicast feeds nothing.
     assert not [b for a, b, _ in edges if a == send]
-    assert names.count("ExperimentGo") == 2
+    assert names.count("ProjectorGo") == 2
     text = ET.tostring(group, encoding="unicode").replace("&quot;", '"')
     assert 'it.Remove(it.LastIndexOf(".")) + "-ProjectorTiming.csv"' in text
     assert projector_timing.recording_path(Path("C:/c/preflight/raw.csv")).name == "raw-ProjectorTiming.csv"
@@ -309,3 +310,19 @@ def test_the_projector_s_timing_is_written_beside_raw_file():
     top, top_edges = _top(wf)
     at = {n.findtext(W + "Name") or n.get("Path"): i for i, n in enumerate(top)}
     assert [top[a].find(W + "Property").get("Name") for a, b, _ in top_edges if b == at["ProjectorTiming"]] == ["RawFile"]
+
+
+@pytest.mark.parametrize("name", KINDS)
+def test_devices_is_a_launch_property_into_the_check(name):
+    # A retest (app-rig-control, 14 Dec 2026): the names reach PreflightChecks, which counts only those.
+    text = (ROOT / "src" / name).read_text(encoding="utf-8-sig")
+    assert "Devices" in re.findall(r'<Property Name="(\w+)"', text.split("CoenRigs.Devices:PreflightChecks.bonsai")[0])
+
+
+def test_each_stimulus_runs_only_when_its_device_is_checked():
+    text = (ROOT / "src" / "dome.bonsai").read_text(encoding="utf-8-sig")
+    group = text[text.index("<Name>CheckedDevices</Name>"):text.index("<Name>SpeakerTest</Name>")]
+    assert re.findall(r"<dev:Device>(\w+)</dev:Device>", group) == ["SpeakerArray", "Projector"]
+    assert re.findall(r'"rx:AsyncSubject">\s*<Name>(\w+)</Name>', group) == ["SpeakerArrayGo", "ProjectorGo"]
+    white = text[text.index("<Name>WhiteField</Name>"):text.index("<Name>MicrophoneBurst</Name>")]
+    assert "<dev:Device>Projector</dev:Device>" in white

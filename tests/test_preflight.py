@@ -505,3 +505,76 @@ def test_the_floor_is_rounding_noise():
     b = microphone.Burst(192000, 1, 16, x)
     assert abs(microphone.band_db(b) - microphone.floor_db()) < 0.3
     assert abs(microphone.level_db(b)) < 0.1
+
+
+def _dome_run(folder, rows=None):
+    """A full dome check's files in folder (GREEN-DOME-1 with its UltraMic): rig.yml, raw rows, the mic's burst, the
+    speakers' recording and the projector's timing."""
+    folder.mkdir(exist_ok=True)
+    rows = rows if rows is not None else [(d, "messages", "9", "") for d in DOME[:6]] + \
+        [(d, m, v, "") for d in DOME[6:9] for m, v in (("frames", "250"), ("seconds", "5"))] + \
+        MIC_ROWS + [("Projector", m, v, "") for m, v in PROJECTED]
+    raw = _raw(folder, rows)
+    _wav(folder, _noise())
+    _wav(folder, _bursts((True, True, True)), name=judge.speaker_path(raw).name)
+    return _with_mic(folder), raw
+
+
+def _cli(rig_yml, raw, out, *extra):
+    from coen_qc_preflight_rig import cli
+
+    return cli.main(["judge", str(rig_yml), str(raw), str(out), "--rig", "GREEN-DOME-1", "--commit", "abc",
+                     "--thresholds", str(THRESHOLDS), *extra])
+
+
+def test_the_judge_draws_each_recorded_device_beside_the_record(tmp_path):
+    rig_yml, raw = _dome_run(tmp_path / "run")
+    out = tmp_path / "preflight" / "last.json"
+    assert _cli(rig_yml, raw, out) == 0
+    record = json.loads(out.read_text(encoding="utf-8"))
+    plots = {d["device"]: d.get("plot") for d in record["devices"] if d.get("plot")}
+    assert plots == {name: f"last-{name}.png" for name in ("Microphone-UltraMic", "SpeakerArray", "Projector")}
+    assert all((out.parent / p).stat().st_size > 10_000 for p in plots.values())
+
+
+def test_a_retest_replaces_only_its_devices_and_keeps_the_full_check_s_window(tmp_path):
+    rig_yml, raw = _dome_run(tmp_path / "run")
+    out = tmp_path / "preflight" / "last.json"
+    assert _cli(rig_yml, raw, out) == 0
+    full = json.loads(out.read_text(encoding="utf-8"))
+    # the retest: only the projector, which now fails
+    _, again = _dome_run(tmp_path / "retest", [("Projector", "frames", "50", ""), ("Projector", "seconds", "5", "")])
+    assert _cli(rig_yml, again, out, "--only", "Projector", "--previous", str(out)) == 1
+    merged = json.loads(out.read_text(encoding="utf-8"))
+    assert (merged["at"], merged["rigYmlSha256"], merged["checkCommit"]) == (full["at"], full["rigYmlSha256"], "abc")
+    assert merged["retested"] == ["Projector"] and not merged["passed"]
+    projector = next(d for d in merged["devices"] if d["device"] == "Projector")
+    assert projector["why"].startswith("10.0 frames/s drawn") and "retestedAt" in projector
+    assert [d for d in merged["devices"] if d["device"] != "Projector"] == \
+        [d for d in full["devices"] if d["device"] != "Projector"], "the others stand as the full check left them"
+    # a second retest, the projector passing again: the names accumulate, the record passes
+    _, third = _dome_run(tmp_path / "third", [("Projector", m, v, "") for m, v in PROJECTED])
+    assert _cli(rig_yml, third, out, "--only", "Projector,SpeakerArray", "--previous", str(out)) == 0
+    record = json.loads(out.read_text(encoding="utf-8"))
+    assert record["passed"] and record["retested"] == ["Projector", "SpeakerArray"] and record["at"] == full["at"]
+
+
+@pytest.mark.parametrize("spoil, reason", [
+    (None, "there is no earlier record"),
+    (lambda r: "not json", "the earlier record does not read"),
+    (lambda r: json.dumps({**r, "rigYmlSha256": "0"}), "rig.yml has changed since the last full check"),
+    (lambda r: json.dumps({**r, "checkCommit": "def"}), "the check has changed since the last full check"),
+])
+def test_a_retest_without_a_record_it_can_stand_on_is_refused(tmp_path, capsys, spoil, reason):
+    rig_yml, raw = _dome_run(tmp_path / "run")
+    previous = tmp_path / "last.json"
+    assert _cli(rig_yml, raw, previous) == 0
+    if spoil is None:
+        previous.unlink()
+    else:
+        previous.write_text(spoil(json.loads(previous.read_text(encoding="utf-8"))), encoding="utf-8")
+    out = tmp_path / "out" / "last.json"
+    capsys.readouterr()
+    assert _cli(rig_yml, raw, out, "--only", "Projector", "--previous", str(previous)) == 2
+    assert capsys.readouterr().err.startswith(f"a full Preflight Check is needed: {reason}")
+    assert not out.parent.exists(), "nothing written"
