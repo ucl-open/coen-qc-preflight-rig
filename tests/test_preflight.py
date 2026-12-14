@@ -553,6 +553,20 @@ def test_a_full_check_writes_its_own_verdict_into_its_folder(tmp_path):
     assert json.loads(judge.record_path(check).read_text(encoding="utf-8")) == json.loads(out.read_text(encoding="utf-8"))
 
 
+def test_a_disk_that_refuses_the_check_s_own_files_still_gives_the_verdict(tmp_path, monkeypatch, capsys):
+    from coen_qc_preflight_rig import reduced
+
+    def refused(*a, **k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(reduced, "write_all", refused)
+    out = tmp_path / "preflight" / "last.json"
+    rig_yml, check = _dome_run(out.parent / "checks" / "20261214-193005")
+    assert _cli(rig_yml, check, out) == 0
+    assert json.loads(out.read_text(encoding="utf-8"))["checks"] == ["20261214-193005"]
+    assert "disk full" in capsys.readouterr().err
+
+
 def test_a_retest_writes_its_fresh_verdict_before_the_merge(tmp_path):
     out = tmp_path / "preflight" / "last.json"
     checks = out.parent / "checks"

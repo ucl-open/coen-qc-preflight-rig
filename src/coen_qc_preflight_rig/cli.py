@@ -45,10 +45,13 @@ def main(argv: list[str] | None = None) -> int:
         record = judge.judge(a.rig_yml, a.check, a.thresholds, a.rig, commit, only)
         if only is not None:
             judge.retest(a.previous, record)  # refused before any plot is written
-        plots.draw(record, a.rig_yml, a.check, a.thresholds)
-        judge.write(record, judge.record_path(a.check))  # this check's own verdict, before a retest merges it
-        mics = [d.name for d in plan.plan(rig.load(a.rig_yml)) if d.kind == "microphone"]
-        reduced.write_all(a.check, judge.speaker_path(a.check), {m: judge.burst_path(a.check, m) for m in mics})
+        try:  # the check's own files: a disk that refuses them never costs the verdict, which last.json carries
+            plots.draw(record, a.rig_yml, a.check, a.thresholds)
+            judge.write(record, judge.record_path(a.check))  # this check's own verdict, before a retest merges it
+            mics = [d.name for d in plan.plan(rig.load(a.rig_yml)) if d.kind == "microphone"]
+            reduced.write_all(a.check, judge.speaker_path(a.check), {m: judge.burst_path(a.check, m) for m in mics})
+        except OSError as error:
+            print(f"the check's plots, record.json or reduced recordings were not all written: {error}", file=sys.stderr)
         if only is not None:
             record = judge.retest(a.previous, record)
     except judge.FullCheckNeeded as error:
