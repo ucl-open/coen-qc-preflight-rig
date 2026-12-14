@@ -5,6 +5,7 @@ __pycache__/
 **/.bonsai/Bonsai.exe
 **/.bonsai/Bonsai.exe.settings
 **/.bonsai/Settings/
+**/.bonsai/Extensions/
 *.layout
 src/preflight-raw.csv
 src/bin/
