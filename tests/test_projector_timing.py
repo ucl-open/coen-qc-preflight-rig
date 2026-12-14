@@ -165,19 +165,19 @@ def test_any_three_cycle_pattern_of_pulses_passes(tmp_path, seed):
 
 
 @pytest.mark.parametrize("per_cycle", [1, 3])
-@pytest.mark.parametrize("latency_ms", [6.0, 12.0, 20.0, 30.0, 45.0])
+@pytest.mark.parametrize("latency_ms", [6.0, 12.0, 20.0, 27.0, 45.0])
 def test_render_to_light_is_the_delay_the_samples_agree_on(tmp_path, per_cycle, latency_ms):
     lines = _lines(tmp_path, latency_ms=latency_ms, per_cycle=per_cycle)
     light = lines["light"]
     assert light["earliestMs"] - 0.3 <= latency_ms <= light["latestMs"] + 0.3, light
     assert abs(light["medianMs"] - latency_ms) <= 1000 / 240 / 2 + 0.3
-    assert _failed(lines) == (set() if latency_ms <= 20 else {"light"})
+    assert _failed(lines) == (set() if latency_ms <= 27 else {"light"})
 
 
 @pytest.mark.parametrize("per_cycle", [1, 3])
 def test_a_slow_projector_fails_render_to_light_alone(tmp_path, per_cycle):
     lines = _lines(tmp_path, latency_ms=35.0, per_cycle=per_cycle)
-    assert _failed(lines) == {"light"} and lines["light"]["why"].endswith("25 at most")
+    assert _failed(lines) == {"light"} and lines["light"]["why"].endswith("30 at most")
     assert "render to light: median" in pt.verdict(lines)
 
 
