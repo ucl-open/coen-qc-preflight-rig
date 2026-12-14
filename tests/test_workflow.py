@@ -125,8 +125,8 @@ def test_each_check_of_the_speakers_sends_every_burst_once():
     # -30 dBFS RMS is measured outside the silent part (lib SoundLevel rule, Nov 2026), so the workflow value stays -30.
     assert text.count(":SpeakerBuffer") == 1 and "LevelDbfs>-30<" in text
     assert "CountSpeakerSounds" not in wf.text and "SpeakerSounds" not in wf.text and "Confirm" not in wf.text
-    (send,) = [i for i, n in enumerate(nodes) if n.get(XSI) == "MulticastSubject" and names[i] == "StimulusSounds"]
-    (merge,) = [a for a, b, _ in edges if b == send]
+    sends = [i for i, n in enumerate(nodes) if n.get(XSI) == "MulticastSubject" and names[i] == "StimulusSounds"]
+    (merge,) = [a for a, b, _ in edges if b in sends and _combinator(nodes[a]) == "rx:Merge"]
     (bursts,) = [a for a, b, _ in edges if b == merge]
     assert names[bursts] == "Bursts" and nodes[bursts].get(XSI) == "rx:SelectMany"
     (kind,) = [a for a, b, _ in edges if b == bursts]
@@ -219,7 +219,8 @@ def test_a_white_field_lies_under_the_sync_square():
     assert field < timing
     assert not [a for a, b, _ in edges if b == field]
     group = nodes[field]
-    # On for the whole session (as the photodiode check was measured): no check gates it.
+    # On from Start (as the photodiode check was measured) and at every check, whatever its devices: no ChecksOfKind.
+    # The WhiteField command turns it off or on by hand (test_the_dome_s_by_hand_commands).
     assert "ChecksOfKind" not in ET.tostring(group, encoding="unicode")
     assert any(e.get(XSI) == "SubscribeSubject" and e.findtext(W + "Name") == "DrawStimuli" for e in group.iter(W + "Expression"))
     (quad,) = [e for e in group.iter(W + "Expression") if e.get("Path") == "BonVision:Primitives.DrawQuad.bonsai"]
@@ -370,3 +371,44 @@ def test_checks_folder_is_a_launch_property_into_the_check_and_part_kinds_names_
     assert sorted(done) == sorted(filter(None, PART_KINDS[name].split(",")))
     assert set(kinds) == set(done), "a part runs on its own kind's checks"
 
+
+
+BY_HAND = {"SyncSquare": "ProjectorTiming", "WhiteField": "WhiteField", "PlaySpeakers": "SpeakerTest"}
+
+
+def test_the_dome_s_by_hand_commands():
+    # Plan v9 Stage B (Pip, 14 Dec 2026): the dome's own commands, declared with descriptions; each handled in its device's
+    # group through UnlessChecking (dropped with a stderr line while a check runs, on CheckEvents) into a combinator that
+    # never completes, so no command stream ends SyncSquare or StimulusSounds for the session. The box has none.
+    wf = lint.Workflow(ROOT, "dome.bonsai")
+    declared = [(p, n) for p, kind, n in lint.control_declarations(wf) if kind == "command" and p == "DomePreflight"]
+    assert declared == [("DomePreflight", n) for n in BY_HAND]
+    assert all(c.findtext(lint.CONTROL + "Description") for c in wf.root.iter(lint.CONTROL + "Command"))
+    sends = {"SyncSquare": ("p1:SyncSquareLevel", "SyncSquare"), "PlaySpeakers": ("p1:PlaySpeakers", "StimulusSounds"),
+             "WhiteField": ("p1:WhiteFieldFrames", None)}
+    for command, group_name in BY_HAND.items():
+        _, nodes, edges = _group(wf, group_name)
+        names = [n.findtext(W + "Name") for n in nodes]
+        (on,) = [i for i, n in enumerate(nodes) if _combinator(n) == "orcl:OnCommand" and
+                 n.findtext(".//{clr-namespace:CoenRigs.Control;assembly=CoenRigs.Control}Name") == command]
+        assert [names[a] for a, b, _ in edges if b == on] == ["ControlEvents"]
+        (unless,) = [b for a, b, _ in edges if a == on]
+        assert _combinator(nodes[unless]) == "p1:UnlessChecking"
+        assert nodes[unless].find(W + "Combinator").findtext(P1 + "Command") == command
+        assert {label: names[a] for a, b, label in edges if b == unless}["Source2"] == "CheckEvents"
+        (handler,) = [b for a, b, _ in edges if a == unless]
+        combinator, subject = sends[command]
+        assert _combinator(nodes[handler]) == combinator
+        if subject:
+            assert [(nodes[b].get(XSI), names[b]) for a, b, _ in edges if a == handler] == [("MulticastSubject", subject)]
+    cs = (ROOT / "src" / "Extensions" / "Preflight.cs").read_text(encoding="utf-8")
+    for name in ("SyncSquareLevel", "PlaySpeakers"):
+        body = cs.split(f"public class {name}")[1].split("\n}\n")[0]
+        assert "OnCompleted" not in body, f"{name} must never complete"
+    # PlaySpeakers plays the check's own bursts (TestSounds, -30 dBFS, SpeakerBuffer's -1 dBFS stop) by rig.yml's names.
+    _, nodes, edges = _group(wf, "SpeakerTest")
+    names = [n.findtext(W + "Name") for n in nodes]
+    (play,) = [i for i, n in enumerate(nodes) if _combinator(n) == "p1:PlaySpeakers"]
+    assert {label: names[a] for a, b, label in edges if b == play if label != "Source1"} == {"Source2": "SpeakerNames", "Source3": "TestSounds"}
+    assert "orcl:DeclareControls" not in lint.Workflow(ROOT, "bbox.bonsai").text
+    assert not {"SyncSquare", "WhiteField", "PlaySpeakers"} & {n for _, k, n in lint.control_declarations(lint.Workflow(ROOT, "bbox.bonsai")) if k == "command"}
