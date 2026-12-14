@@ -63,10 +63,10 @@ def recording(path, hz=240.0, latency_ms=18.0, per_cycle=1, light_hz=120.0, offs
             return True
         if picture == "half":
             k -= k % 2
-        if slip and slip[0] == "drop" and k >= slip[1]:
-            k = min(k + 1, len(colour) - 1)
-        if slip and slip[0] == "double" and k > slip[1]:
-            k -= 1
+        moved = 0
+        for kind, at in ([slip] if slip and isinstance(slip[0], str) else slip or []):
+            moved += (kind == "drop" and k >= at) - (kind == "double" and k > at)
+        k = min(max(k + moved, 0), len(colour) - 1)
         return bool(colour[k])
 
     if edges is None:
@@ -206,16 +206,30 @@ def test_windows_at_120_hz_fails_display_and_bonsai_and_the_loop_still_reads(tmp
 @pytest.mark.parametrize("per_cycle", [1, 3])
 @pytest.mark.parametrize("kind", ["drop", "double"])
 @pytest.mark.parametrize("at", [LEAD + 60, LEAD + 300, LEAD + 480])
-def test_a_frame_lost_or_doubled_on_the_way_to_the_screen_fails_the_photodiode(tmp_path, per_cycle, kind, at):
+def test_a_frame_lost_or_doubled_on_the_way_to_the_screen_is_a_slip_accepted(tmp_path, per_cycle, kind, at):
+    # Pip, 14 Dec 2026: "accept a few frames repeated" (the render at TargetRenderFrequency 240): each stretch read at
+    # its own delay, the slip counted and the render to light still measured.
     lines = _lines(tmp_path, per_cycle=per_cycle, slip=(kind, at))
+    assert _failed(lines) == set(), lines["photodiode"]
+    assert 1 <= lines["photodiode"]["slips"] <= 2 and lines["light"]["ok"] is True
+    # after the slip the delay is a frame longer (doubled) or shorter (lost), so the median is up to that frame off
+    assert abs(lines["light"]["medianMs"] - 18) <= 1.5 * 1000 / 240 + 0.3
+
+
+@pytest.mark.parametrize("per_cycle", [1, 3])
+@pytest.mark.parametrize("kind", ["drop", "double"])
+def test_more_slips_than_max_slips_fail_the_photodiode(tmp_path, per_cycle, kind):
+    lines = _lines(tmp_path, per_cycle=per_cycle, slip=[(kind, LEAD + 70), (kind, LEAD + 200), (kind, LEAD + 330),
+                                                        (kind, LEAD + 450)])
     assert _failed(lines) == {"photodiode"} and lines["light"]["ok"] is None, lines["photodiode"]
     assert "missing or doubled" in lines["photodiode"]["why"] and lines["photodiode"]["fault"] == "mismatch"
+    assert lines["photodiode"]["slips"] > LIMITS["maxSlips"]
 
 
 @pytest.mark.parametrize("per_cycle", [1, 3])
 def test_vsyncs_bonsai_missed_fail_bonsai_alone_the_screen_holding_the_frame(tmp_path, per_cycle):
-    lines = _lines(tmp_path, per_cycle=per_cycle, missed_vsyncs={300, 301, 400})
-    assert _failed(lines) == {"bonsai"} and lines["bonsai"]["dropped"] == 3
+    lines = _lines(tmp_path, per_cycle=per_cycle, missed_vsyncs={300, 301, 400, 450})
+    assert _failed(lines) == {"bonsai"} and lines["bonsai"]["dropped"] == 4
     assert lines["photodiode"]["matched"] == lines["photodiode"]["samples"]
 
 
@@ -324,8 +338,10 @@ def test_a_pulse_lit_through_the_pattern_is_dropped_and_the_rest_pass(tmp_path):
 
 
 def test_a_blind_pulse_hides_no_lost_frame(tmp_path):
-    lines = _lines(tmp_path, per_cycle=3, blind=(1,), slip=("drop", LEAD + 300))
+    lines = _lines(tmp_path, per_cycle=3, blind=(1,), slip=[("drop", LEAD + k) for k in (70, 200, 330, 450)])
     assert _failed(lines) == {"photodiode"} and lines["photodiode"]["fault"] == "mismatch"
+    one = _lines(tmp_path, per_cycle=3, blind=(1,), slip=("drop", LEAD + 300))
+    assert one["photodiode"]["slips"] >= 1  # one slip seen, and accepted
 
 
 def test_every_pulse_blind_still_sees_no_square(tmp_path):

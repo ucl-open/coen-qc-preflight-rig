@@ -23,11 +23,13 @@ The lines, each {ok, why, numbers}:
 3. photodiode: the pattern read back (`fault` names why it failed: no line, no pattern, no light, no cycle, no
    square, dark, mismatch): each pulse slot of the light (learnt from the white lead before the pattern)
    lit or dark against the frame drawn `delay` earlier, at the delay that matches best (a pulse phase lit throughout
-   the pattern never sees the square and is dropped, `blindPulses`; every phase so: "no square"); at least `minMatch`
-   of the samples, and `minWindowMatch` in each of `windows` stretches of it (a frame lost or doubled midway).
+   the pattern never sees the square and is dropped, `blindPulses`; every phase so: "no square"); each of `windows`
+   stretches read at its own delay, `minWindowMatch` in a stretch, `minMatch` over those that match and at least half
+   matching; a stretch matching at no delay, or a frame off its neighbour's delay, is a frame lost or doubled midway
+   (`slips`, `maxSlips` accepted: Pip, 14 Dec 2026, "accept a few frames repeated").
 4. light: the render to light delay, from a frame's render (its Harp stamp, on the frames' fitted vsync grid) to its
-   light at the photodiode: the middle of the delays every sample agrees with, its median over the windows held to
-   `maxRenderToLightMs`.
+   light at the photodiode: the middle of the delays a stretch's samples agree with, its median over the matching
+   stretches held to `maxRenderToLightMs`.
 
 The recording (`<raw stem>-ProjectorTiming.csv`): `kind,harpTime,value,frame` rows, `frame` (lib-coen-rigs'
 ProjectorFrames rows from the pattern's first frame: value 1 white, 0 black; frame its frameNumber) and `photodiode`
@@ -367,28 +369,39 @@ def loop_lines(rec: Recording, edges: list[float], limits: dict) -> tuple[dict, 
     best = (a + b) // 2
     every = len(rb.sampled[best]) / max(1, rec.frames[last][1] - rec.frames[first][1] + 1)
     per_window = [m[best] / c[best] if c[best] else 0.0 for m, c in zip(rb.window_matched, rb.window_counted)]
-    numbers |= {"matched": rb.matched[best], "samples": rb.counted[best], "windowMatch": [round(w, 3) for w in per_window],
-                "framesSeen": round(every, 2), "everyFrame": every >= 0.9}
+    # Each window at its own best delay (Pip, 14 Dec 2026: "accept a few frames repeated"): the projector's render at
+    # TargetRenderFrequency 240 repeats or skips a frame on the way to the screen every few seconds, which moves the
+    # delay by a frame from there on. A window that matches at no delay, or a delay a frame off its neighbour's, is a
+    # slip; up to maxSlips pass, and the rest must match as a fixed delay would.
+    own = []  # per window with samples: (share at its best delay, its middle delay in ms, matched, counted)
+    for m, c in zip(rb.window_matched, rb.window_counted):
+        if any(c):
+            wa, wb, s = plateau(m, c)
+            k = (wa + wb) // 2
+            own.append((s, (rb.delays_ms[wa] + rb.delays_ms[wb]) / 2, m[k], c[k], rb.delays_ms[wa], rb.delays_ms[wb]))
+    frame_ms = 1000 / limits["renderHz"]
+    good = [o for o in own if o[0] >= limits["minWindowMatch"]]
+    slips = len(own) - len(good) + sum(abs(y[1] - x[1]) > frame_ms / 2 for x, y in pairwise(own)
+                                       if x[0] >= limits["minWindowMatch"] and y[0] >= limits["minWindowMatch"])
+    good_share = sum(o[2] for o in good) / max(1, sum(o[3] for o in good))
+    numbers |= {"matched": rb.matched[best], "samples": rb.counted[best], "windowMatch": [round(o[0], 3) for o in own],
+                "slips": slips, "framesSeen": round(every, 2), "everyFrame": every >= 0.9}
     whys = []
-    if share < limits["minMatch"]:
-        whys.append(f"the light matched the frames drawn in {rb.matched[best]} of {rb.counted[best]} samples, "
-                    f"{limits['minMatch']:.0%} needed: frames missing or doubled on the way to the screen")
-    if lost := [w for w, x in enumerate(per_window) if x < limits["minWindowMatch"]]:
-        span = (rec.frames[last][0] - rec.frames[first][0]) / windows
-        whys.append(f"the match was lost {lost[0] * span:.1f} s into the pattern: a frame missing or doubled")
+    if len(good) * 2 < len(own) or good_share < limits["minMatch"]:
+        whys.append(f"the light matched the frames drawn in {len(good)} of {len(own)} stretches of the pattern, "
+                    f"{good_share:.0%} of their samples, {limits['minMatch']:.0%} needed: frames missing or doubled "
+                    "on the way to the screen")
+    elif slips > limits["maxSlips"]:
+        whys.append(f"{slips} frames missing or doubled on the way to the screen, {limits['maxSlips']} at most")
     photodiode = _line(not whys, "; ".join(whys), fault="mismatch" if whys else "", **numbers)
     if whys:
         return photodiode, unmeasured
-    mids = []
-    for m, c in zip(rb.window_matched, rb.window_counted):
-        if any(c):
-            wa, wb, _ = plateau(m, c)
-            mids.append((rb.delays_ms[wa] + rb.delays_ms[wb]) / 2)
+    mids = [o[1] for o in good]
     delay = statistics.median(mids)
     worst = limits["maxRenderToLightMs"]
     return photodiode, _line(delay <= worst, "" if delay <= worst else f"median {delay:.0f} ms, {worst} at most",
-                             medianMs=round(delay, 1), earliestMs=round(rb.delays_ms[a], 1),
-                             latestMs=round(rb.delays_ms[b], 1))
+                             medianMs=round(delay, 1), earliestMs=round(min(o[4] for o in good), 1),
+                             latestMs=round(max(o[5] for o in good), 1))
 
 
 def judge(raw: Path, rig, limits: dict) -> dict:
