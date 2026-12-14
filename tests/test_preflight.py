@@ -4,6 +4,7 @@ import json
 import re
 from pathlib import Path
 
+import numpy as np
 import pydantic
 import pytest
 import yaml
@@ -622,3 +623,93 @@ def test_a_retest_without_a_record_it_can_stand_on_is_refused(tmp_path, capsys, 
     assert not out.parent.exists(), "nothing written"
     assert json.loads(judge.record_path(check).read_text(encoding="utf-8"))["checks"] == ["20261214-193005"], \
         "the refused retest leaves the check's own verdict as its full judgement wrote it"
+
+
+# The reduced recordings (plan v9 Stage H): kept for every check, so the judge's measures can be run again on them.
+
+
+def test_the_judge_writes_the_reduced_recordings_16_bit_mono(tmp_path):
+    from coen_qc_preflight_rig import microphone, reduced
+
+    out = tmp_path / "preflight" / "last.json"
+    rig_yml, check = _dome_run(out.parent / "checks" / "20261214-193005")
+    assert _cli(rig_yml, check, out) == 0
+    speakers, mic = check / "SpeakerArray-24k.wav", check / "Microphone-UltraMic-96k.wav"
+    assert (reduced.speakers_path(check), reduced.microphone_path(check, "Microphone-UltraMic")) == (speakers, mic)
+    s, m = microphone.read(speakers), microphone.read(mic)
+    assert (s.rate, s.channels, s.bits, m.rate, m.channels, m.bits) == (24000, 1, 16, 96000, 1, 16)
+    full = microphone.read(judge.speaker_path(check))
+    assert abs(s.samples.size - full.samples.size / 8) <= 1 and m.samples.size == 96000, "the burst's first second"
+    assert speakers.stat().st_size + mic.stat().st_size < 0.5e6
+
+
+def test_a_retest_without_the_recordings_writes_no_reduced_copy(tmp_path):
+    out = tmp_path / "preflight" / "last.json"
+    checks = out.parent / "checks"
+    rig_yml, full = _dome_run(checks / "20261214-193005")
+    assert _cli(rig_yml, full, out) == 0
+    again = _raw(checks / "20261214-193100", [("Projector", m, v, "") for m, v in PROJECTED])
+    assert _cli(rig_yml, again, out, "--only", "Projector", "--previous", str(out)) == 0
+    assert not list(again.glob("*-*k.wav"))
+
+
+@pytest.mark.parametrize("heard, latency_ms", [((True, True, True), 60), ((True, False, True), 170), ((False, True, True), 0),
+                                               ((True, False, False), 250)])
+def test_the_speaker_verdict_on_the_24_khz_copy_is_the_full_one_s(tmp_path, heard, latency_ms):
+    import shutil
+
+    from coen_qc_preflight_rig import reduced
+
+    full_check, small_check = tmp_path / "full", tmp_path / "small"
+    full_check.mkdir(), small_check.mkdir()
+    rig_yml = _with_mic(tmp_path)
+    _wav(full_check, _bursts(heard, latency_ms=latency_ms), name="SpeakerArray.wav")
+    reduced.write_all(full_check, judge.speaker_path(full_check), {})
+    shutil.copy(reduced.speakers_path(full_check), judge.speaker_path(small_check))
+    planned = plan.plan(rig.load(rig_yml))
+    device = next(d for d in planned if d.kind == "speakerArray")
+    limits = yaml.safe_load(THRESHOLDS.read_text(encoding="utf-8"))["speakerArray"]
+    full_why, full_found = judge.speaker_verdict(device, planned, {}, limits, full_check)
+    small_why, small_found = judge.speaker_verdict(device, planned, {}, limits, small_check)
+    assert small_why == full_why or re.sub(r"\d+", "N", small_why) == re.sub(r"\d+", "N", full_why)
+    assert [s["heard"] for s in small_found.get("speakers", [])] == [s["heard"] for s in full_found.get("speakers", [])]
+    assert abs(small_found["offsetMs"] - full_found["offsetMs"]) <= 5
+    heard_db = [(a["aboveFloorDb"], b["aboveFloorDb"]) for a, b in zip(full_found.get("speakers", []), small_found.get("speakers", []))
+                if a["heard"]]
+    assert all(abs(a - b) <= 1.5 for a, b in heard_db), heard_db
+
+
+@pytest.mark.parametrize("fixture, passes", [("microphone-exclusive.wav", True), ("microphone-openal.wav", False)])
+def test_the_ultrasound_survives_at_96_khz(tmp_path, fixture, passes):
+    # 24-40 kHz is under the 96 kHz copy's 48 kHz Nyquist: its level is the full burst's less the 3 dB a broadband
+    # sound loses per bin at half the rate (the same density over half the bandwidth), and the shared path's
+    # nothing-above-24-kHz still reads as nothing.
+    import shutil
+
+    from coen_qc_preflight_rig import microphone, reduced
+
+    burst = judge.burst_path(tmp_path, "Microphone-UltraMic")
+    shutil.copy(FIXTURES / fixture, burst)
+    (small,) = reduced.write_all(tmp_path, tmp_path / "none.wav", {"Microphone-UltraMic": burst})
+    full, reduced_burst = microphone.read(burst), microphone.read(small)
+    first = microphone.Burst(full.rate, 1, 16, full.samples[: full.rate])
+    above = microphone.band_db(reduced_burst) - microphone.floor_db()
+    expected = microphone.band_db(first) - 10 * np.log10(full.rate / reduced.MICROPHONE_RATE) - microphone.floor_db()
+    if passes:
+        assert abs(above - expected) < 1.0, (above, expected)
+        assert above >= MIC_LIMITS["minUltrasoundDb"]
+    else:
+        assert above < MIC_LIMITS["minUltrasoundDb"]
+
+
+def test_the_resampler_keeps_a_tone_in_band_and_removes_one_above_the_new_nyquist():
+    from coen_qc_preflight_rig import reduced
+
+    t = np.arange(192000) / 192000
+    for hz, kept in ((8000, True), (30000, False)):
+        y = reduced.resample(1000 * np.sin(2 * np.pi * hz * t), 192000, 24000)
+        assert y.size == 24000
+        rms = np.sqrt(np.mean(y[500:-500] ** 2))
+        assert (abs(rms - 1000 / np.sqrt(2)) < 10) if kept else rms < 1, (hz, rms)
+    z = reduced.resample(np.sin(2 * np.pi * 8000 * np.arange(250000) / 250000), 250000, 24000)
+    assert z.size == 24000 and abs(np.sqrt(np.mean(z[500:-500] ** 2)) - 1 / np.sqrt(2)) < 0.01

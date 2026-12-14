@@ -6,7 +6,7 @@ import json
 import sys
 from pathlib import Path
 
-from coen_qc_preflight_rig import judge, plan, plots, rig
+from coen_qc_preflight_rig import judge, plan, plots, reduced, rig
 
 REPO = Path(__file__).resolve().parents[2]
 THRESHOLDS = REPO / "config" / "thresholds.yml"
@@ -47,6 +47,8 @@ def main(argv: list[str] | None = None) -> int:
             judge.retest(a.previous, record)  # refused before any plot is written
         plots.draw(record, a.rig_yml, a.check, a.thresholds)
         judge.write(record, judge.record_path(a.check))  # this check's own verdict, before a retest merges it
+        mics = [d.name for d in plan.plan(rig.load(a.rig_yml)) if d.kind == "microphone"]
+        reduced.write_all(a.check, judge.speaker_path(a.check), {m: judge.burst_path(a.check, m) for m in mics})
         if only is not None:
             record = judge.retest(a.previous, record)
     except judge.FullCheckNeeded as error:
