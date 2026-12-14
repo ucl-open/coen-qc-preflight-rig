@@ -21,11 +21,14 @@ projector: { minFrameRate: 55 }  # frames drawn per second; no person asked: the
 # app-rig-control read (1920x1080 at 240 Hz, its displays.py) names the cause when the loop fails. Bonsai: the frames'
 # rate (renderHz, minFrameRate) and frames missed over the ~3 s (maxDroppedFrames). Photodiode: each pulse slot of the
 # light (an edge within pulseToleranceMs) against the frame drawn that long before, at the delay from 0 to searchMs that
-# matches best: minMatch of the samples, and minWindowMatch in each of `windows` stretches (a frame lost or doubled
-# midway). The light's own cycle (120 Hz on BLUE-OPTO-2 at 240 Hz) is no criterion. Render to light: the median over the
-# windows of the delay the samples agree on, at most maxRenderToLightMs (native medians were 15-21 ms a dome, Dec
-# 2026). maxRecordingAgeMinutes: as the microphone's maxBurstAgeMinutes. Provisional until the first dome runs.
-projectorTiming: { renderHz: 240, minFrameRate: 238, maxDroppedFrames: 0, minMatch: 0.98, minWindowMatch: 0.9, windows: 4, pulseToleranceMs: 0.3, searchMs: 60, maxRenderToLightMs: 25, maxRecordingAgeMinutes: 60 }
+# matches best, each of `windows` stretches at its own delay: minWindowMatch in a stretch, minMatch over the stretches
+# that match, at least half of them matching. A few frames repeated or skipped are accepted (Pip, 14 Dec 2026: the render
+# at TargetRenderFrequency 240 runs at ~239.6 frames/s, lib-coen-rigs 1.7.0; the photodiode is the ground truth): a
+# stretch matching at no delay, or a frame off its neighbour's delay, is a slip, maxSlips at most; maxDroppedFrames is
+# the same allowance on Bonsai's side. The light's own cycle (120 Hz on BLUE-OPTO-2 at 240 Hz) is no criterion. Render
+# to light: the median over the matching stretches of the delay the samples agree on, at most maxRenderToLightMs (native
+# medians were 15-21 ms a dome, Dec 2026). maxRecordingAgeMinutes: as the microphone's maxBurstAgeMinutes.
+projectorTiming: { renderHz: 240, minFrameRate: 238, maxDroppedFrames: 3, minMatch: 0.98, minWindowMatch: 0.9, windows: 8, maxSlips: 2, pulseToleranceMs: 0.3, searchMs: 60, maxRenderToLightMs: 25, maxRecordingAgeMinutes: 60 }
 # A burst of 2 s from Go beside the raw rows (src\dome.bonsai MicrophoneBurst), judged by coen_qc_preflight_rig.microphone.
 # minLevelDb: dB above the 16-bit rounding floor over the whole band: digital silence or a stuck value fails; the shared
 # path's dithered floor (4.4) passes, to fail on the ultrasound with the reason that matters.
