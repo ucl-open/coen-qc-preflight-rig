@@ -4,6 +4,7 @@ import json
 import re
 from pathlib import Path
 
+import numpy as np
 import pydantic
 import pytest
 import yaml
@@ -60,14 +61,14 @@ def test_a_wrong_device_entry_is_refused(tmp_path):
         rig.load(f)
 
 
-def _raw(tmp_path, rows):
-    """The raw rows, with a projector's timing that passes beside them (test_projector_timing tests it)."""
+def _raw(check, rows):
+    """A check's folder: its raw.csv rows, with a projector's timing that passes (test_projector_timing tests it)."""
     from test_projector_timing import write_good
 
-    f = tmp_path / "raw.csv"
-    write_good(f)
-    f.write_text("device,measure,value,detail\n" + "".join(",".join(r) + "\n" for r in rows), encoding="utf-8")
-    return f
+    check.mkdir(parents=True, exist_ok=True)
+    write_good(check)
+    judge.raw_path(check).write_text("device,measure,value,detail\n" + "".join(",".join(r) + "\n" for r in rows), encoding="utf-8")
+    return check
 
 
 GOOD_BBOX = [("BehaviorBoard-Main", "messages", "120", ""), ("BehaviorBoard-Main", "seconds", "5", ""),
@@ -141,7 +142,7 @@ def _bursts(heard, latency_ms=60.0, level=3000.0, room=30.0, seconds=None, rate=
 
     from coen_qc_preflight_rig import speakers
 
-    x = np.random.default_rng(1).normal(0, room, int((seconds or speakers.RECORD_SECONDS) * rate))
+    x = np.random.default_rng(1).normal(0, room, int((seconds or speakers.record_seconds(len(heard))) * rate))
     t = np.arange(int(speakers.BURST_MS * rate / 1000)) / rate
     tone = level * np.sin(2 * np.pi * speakers.TONE_HZ * t)
     tail = tone[: int(0.03 * rate)] * np.exp(-np.arange(int(0.03 * rate)) / (0.005 * rate))
@@ -155,8 +156,8 @@ def _bursts(heard, latency_ms=60.0, level=3000.0, room=30.0, seconds=None, rate=
 
 def _dome(tmp_path, projection=PROJECTED, heard=(True, True, True), mic_rows=MIC_ROWS, recording=None, record=False):
     """GREEN-DOME-1 with its UltraMic, every other device reporting well, the mic's burst and its recording of the
-    speakers (`recording`, else `_bursts(heard)`; False for none) beside the raw rows: the failed devices' whys, or the
-    whole record."""
+    speakers (`recording`, else `_bursts(heard)`; False for none) in the check's folder: the failed devices' whys, or
+    the whole record."""
     rows = [(d, "messages", "9", "") for d in DOME[:6]] + \
            [(d, m, v, "") for d in DOME[6:9] for m, v in (("frames", "250"), ("seconds", "5"))] + \
            list(mic_rows) + [("Projector", m, v, "") for m, v in projection]
@@ -263,18 +264,28 @@ def test_no_capture_device_fails_with_its_reason_never_as_silent_speakers(tmp_pa
     assert other["SpeakerArray"] == "not heard: Microphone-UltraMic failed: it sent no report in 10 s"
 
 
-def test_no_recording_a_short_one_or_an_old_one_fails_saying_so(tmp_path):
-    import os
-
-    assert _dome(tmp_path, recording=False)["SpeakerArray"] == \
-        "no recording of the bursts beside the raw rows: Microphone-UltraMic recorded nothing from Go"
-    assert _dome(tmp_path, recording=_bursts([True] * 3, seconds=0.5))["SpeakerArray"] == \
+def test_no_recording_or_a_short_one_fails_saying_so(tmp_path):
+    assert _dome(tmp_path / "none", recording=False)["SpeakerArray"] == \
+        "the bursts were not recorded: Microphone-UltraMic recorded nothing in the check"
+    assert _dome(tmp_path / "short", recording=_bursts([True] * 3, seconds=0.5))["SpeakerArray"] == \
         "the bursts' recording is 0.50 s, 1.20 needed for 3 speakers"
-    raw, wav = tmp_path / "raw.csv", tmp_path / "raw-SpeakerArray.wav"
-    then = raw.stat().st_mtime - 3 * 3600
-    os.utime(wav, (then, then))
-    record = judge.judge(_with_mic(tmp_path), raw, THRESHOLDS, "GREEN-DOME-1", "abc")
-    assert _speakers_of(record)["why"] == "the bursts' recording is from an earlier run: 180 min older than the raw rows, 60 at most"
+
+
+def test_a_side_file_missing_from_the_check_s_folder_fails_its_device(tmp_path):
+    # Every file in the folder is the check's own (no age to judge): one the workflow did not write is not recorded.
+    from coen_qc_preflight_rig import projector_timing
+
+    check = tmp_path / "check"
+    assert _dome(check) == {}
+    judge.burst_path(check, "Microphone-UltraMic").unlink()
+    judge.speaker_path(check).unlink()
+    projector_timing.recording_path(check).unlink()
+    failed = {d["device"]: d["why"] for d in judge.judge(_with_mic(tmp_path), check, THRESHOLDS, "GREEN-DOME-1", "abc")["devices"]
+              if not d["ok"]}
+    assert failed["Microphone-UltraMic"] == "no burst recorded"
+    assert failed["SpeakerArray"] == "the bursts were not recorded: Microphone-UltraMic recorded nothing in the check"
+    assert failed["Projector"].startswith("Bonsai: the timing was not recorded (ProjectorTiming.csv)")
+    assert set(failed) == {"Microphone-UltraMic", "SpeakerArray", "Projector"}
 
 
 def test_a_rig_with_no_microphone_cannot_hear_its_speakers(tmp_path):
@@ -350,11 +361,12 @@ def test_the_record_is_dated_by_the_raw_file(tmp_path):
     import os
     from datetime import datetime, timezone
 
-    raw = _raw(tmp_path, GOOD_BBOX)
+    check = _raw(tmp_path / "20261106-090000", GOOD_BBOX)
     then = datetime(2026, 11, 6, 9, 0, tzinfo=timezone.utc).timestamp()
-    os.utime(raw, (then, then))
-    record = judge.judge(FIXTURES / "BBOX-1.yml", raw, THRESHOLDS, "BBOX-1", "abc")
+    os.utime(judge.raw_path(check), (then, then))
+    record = judge.judge(FIXTURES / "BBOX-1.yml", check, THRESHOLDS, "BBOX-1", "abc")
     assert record["at"] == "2026-11-06T09:00:00+00:00"
+    assert record["checks"] == ["20261106-090000"], "the record names the check it was judged from"
 
 
 def test_check_commit_is_the_last_change_to_src_or_config():
@@ -397,23 +409,18 @@ MIC_LIMITS = yaml.safe_load(THRESHOLDS.read_text(encoding="utf-8"))["microphone"
 BUFFERS = {"buffers": ("50", ""), "seconds": ("5", "")}  # 10 a second, as bufferLengthMs 100 gives
 
 
-def _mic(folder, burst=None, measures=BUFFERS, age_s=30):
-    """The verdict on burst (copied in as folder's raw-Microphone-UltraMic.wav) beside a raw file closed age_s after it."""
-    import os
+def _mic(folder, burst=None, measures=BUFFERS):
+    """The verdict on burst, copied in as the check folder's Microphone-UltraMic.wav."""
     import shutil
 
-    raw = folder / "raw.csv"
-    wav = judge.burst_path(raw, "Microphone-UltraMic")
+    wav = judge.burst_path(folder, "Microphone-UltraMic")
     if burst is not None and burst != wav:
         shutil.copy(burst, wav)
-    raw.write_text("device,measure,value,detail\n", encoding="utf-8")
-    if wav.is_file():
-        then = raw.stat().st_mtime - age_s
-        os.utime(wav, (then, then))
-    return judge.device_verdict(ULTRAMIC, measures, MIC_LIMITS, None, raw)
+    judge.raw_path(folder).write_text("device,measure,value,detail\n", encoding="utf-8")
+    return judge.device_verdict(ULTRAMIC, measures, MIC_LIMITS, None, folder)
 
 
-def _wav(folder, samples, rate=192000, channels=1, name="raw-Microphone-UltraMic.wav"):
+def _wav(folder, samples, rate=192000, channels=1, name="Microphone-UltraMic.wav"):
     import wave
 
     import numpy as np
@@ -431,8 +438,15 @@ def _noise(seconds=2.0):
     return np.random.default_rng(0).normal(0, 300, int(seconds * 192000))  # white to 96 kHz, well above the floor
 
 
-def test_the_burst_sits_beside_the_raw_rows():
-    assert judge.burst_path(Path("C:/x/preflight/raw.csv"), "Microphone-UltraMic") == Path("C:/x/preflight/raw-Microphone-UltraMic.wav")
+def test_each_file_has_its_fixed_name_in_the_check_s_folder():
+    from coen_qc_preflight_rig import projector_timing
+
+    check = Path("C:/x/preflight/checks/20261214-193005")
+    assert judge.raw_path(check) == check / "raw.csv"
+    assert judge.burst_path(check, "Microphone-UltraMic") == check / "Microphone-UltraMic.wav"
+    assert judge.speaker_path(check) == check / "SpeakerArray.wav"
+    assert projector_timing.recording_path(check) == check / "ProjectorTiming.csv"
+    assert projector_timing.display_path(check) == check / "Display.json"
 
 
 def test_a_mic_opened_in_exclusive_mode_passes(tmp_path):
@@ -465,7 +479,7 @@ def test_too_few_buffers_fail(tmp_path):
 def test_a_missing_burst_or_the_wrong_channels_fail(tmp_path):
     import numpy as np
 
-    assert _mic(tmp_path) == "no burst recorded beside the raw rows"
+    assert _mic(tmp_path) == "no burst recorded"
     stereo = _wav(tmp_path, np.zeros(4 * 192000), channels=2)
     assert _mic(tmp_path, stereo) == "recorded 2 channel, 16 bit; 1 channel, 16 bit needed"
 
@@ -474,7 +488,7 @@ def test_a_24_bit_or_float_burst_fails_as_its_format_not_as_short(tmp_path):
     import struct
     import wave
 
-    wav = judge.burst_path(tmp_path / "raw.csv", "Microphone-UltraMic")
+    wav = judge.burst_path(tmp_path, "Microphone-UltraMic")
     with wave.open(str(wav), "wb") as w:
         w.setnchannels(1), w.setsampwidth(3), w.setframerate(192000)
         w.writeframes(bytes(3 * 2 * 192000))
@@ -490,11 +504,6 @@ def test_a_short_burst_fails_as_short_not_as_no_ultrasound(tmp_path):
     assert _mic(tmp_path, _wav(tmp_path, _noise(0.5))) == "burst too short: 0.50 s, 1.80 needed"
 
 
-def test_an_earlier_run_s_burst_fails(tmp_path):
-    assert _mic(tmp_path, _wav(tmp_path, _noise()), age_s=3 * 3600) == \
-        "burst is from an earlier run: 180 min older than the raw rows, 60 at most"
-
-
 def test_the_floor_is_rounding_noise():
     import numpy as np
 
@@ -508,73 +517,215 @@ def test_the_floor_is_rounding_noise():
 
 
 def _dome_run(folder, rows=None):
-    """A full dome check's files in folder (GREEN-DOME-1 with its UltraMic): rig.yml, raw rows, the mic's burst, the
-    speakers' recording and the projector's timing."""
-    folder.mkdir(exist_ok=True)
+    """A full dome check's folder (GREEN-DOME-1 with its UltraMic): raw.csv, the mic's burst, the speakers' recording and
+    the projector's timing; and the rig.yml beside it."""
     rows = rows if rows is not None else [(d, "messages", "9", "") for d in DOME[:6]] + \
         [(d, m, v, "") for d in DOME[6:9] for m, v in (("frames", "250"), ("seconds", "5"))] + \
         MIC_ROWS + [("Projector", m, v, "") for m, v in PROJECTED]
-    raw = _raw(folder, rows)
-    _wav(folder, _noise())
-    _wav(folder, _bursts((True, True, True)), name=judge.speaker_path(raw).name)
-    return _with_mic(folder), raw
+    check = _raw(folder, rows)
+    _wav(check, _noise())
+    _wav(check, _bursts((True, True, True)), name=judge.speaker_path(check).name)
+    return _with_mic(folder.parent), check
 
 
-def _cli(rig_yml, raw, out, *extra):
+def _cli(rig_yml, check, out, *extra):
     from coen_qc_preflight_rig import cli
 
-    return cli.main(["judge", str(rig_yml), str(raw), str(out), "--rig", "GREEN-DOME-1", "--commit", "abc",
+    return cli.main(["judge", str(rig_yml), str(check), str(out), "--rig", "GREEN-DOME-1", "--commit", "abc",
                      "--thresholds", str(THRESHOLDS), *extra])
 
 
-def test_the_judge_draws_each_recorded_device_beside_the_record(tmp_path):
-    rig_yml, raw = _dome_run(tmp_path / "run")
+def test_the_judge_draws_each_recorded_device_into_the_check_s_folder(tmp_path):
     out = tmp_path / "preflight" / "last.json"
-    assert _cli(rig_yml, raw, out) == 0
+    rig_yml, check = _dome_run(out.parent / "checks" / "20261214-193005")
+    assert _cli(rig_yml, check, out) == 0
     record = json.loads(out.read_text(encoding="utf-8"))
+    assert record["checks"] == ["20261214-193005"]
     plots = {d["device"]: d.get("plot") for d in record["devices"] if d.get("plot")}
-    assert plots == {name: f"last-{name}.png" for name in ("Microphone-UltraMic", "SpeakerArray", "Projector")}
+    assert plots == {name: f"checks/20261214-193005/{name}.png" for name in ("Microphone-UltraMic", "SpeakerArray", "Projector")}
     assert all((out.parent / p).stat().st_size > 10_000 for p in plots.values())
 
 
-def test_a_retest_replaces_only_its_devices_and_keeps_the_full_check_s_window(tmp_path):
-    rig_yml, raw = _dome_run(tmp_path / "run")
+def test_a_full_check_writes_its_own_verdict_into_its_folder(tmp_path):
     out = tmp_path / "preflight" / "last.json"
-    assert _cli(rig_yml, raw, out) == 0
+    rig_yml, check = _dome_run(out.parent / "checks" / "20261214-193005")
+    assert _cli(rig_yml, check, out) == 0
+    assert json.loads(judge.record_path(check).read_text(encoding="utf-8")) == json.loads(out.read_text(encoding="utf-8"))
+
+
+def test_a_disk_that_refuses_the_check_s_own_files_still_gives_the_verdict(tmp_path, monkeypatch, capsys):
+    from coen_qc_preflight_rig import reduced
+
+    def refused(*a, **k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(reduced, "write_all", refused)
+    out = tmp_path / "preflight" / "last.json"
+    rig_yml, check = _dome_run(out.parent / "checks" / "20261214-193005")
+    assert _cli(rig_yml, check, out) == 0
+    assert json.loads(out.read_text(encoding="utf-8"))["checks"] == ["20261214-193005"]
+    assert "disk full" in capsys.readouterr().err
+
+
+def test_a_retest_writes_its_fresh_verdict_before_the_merge(tmp_path):
+    out = tmp_path / "preflight" / "last.json"
+    checks = out.parent / "checks"
+    rig_yml, full_check = _dome_run(checks / "20261214-193005")
+    assert _cli(rig_yml, full_check, out) == 0
+    full_own = judge.record_path(full_check).read_text(encoding="utf-8")
+    _, again = _dome_run(checks / "20261214-193100", [("Projector", "frames", "50", ""), ("Projector", "seconds", "5", "")])
+    assert _cli(rig_yml, again, out, "--only", "Projector", "--previous", str(out)) == 1
+    own = json.loads(judge.record_path(again).read_text(encoding="utf-8"))
+    assert own["checks"] == ["20261214-193100"] and not own["passed"] and "retested" not in own
+    assert [d["device"] for d in own["devices"]] == ["Projector"], "this check's devices alone"
+    assert judge.record_path(full_check).read_text(encoding="utf-8") == full_own, "the full check's own verdict stands"
+
+
+def test_a_folder_without_raw_csv_is_not_judged(tmp_path, capsys):
+    out = tmp_path / "preflight" / "last.json"
+    rig_yml, check = _dome_run(out.parent / "checks" / "20261214-193005")
+    judge.raw_path(check).unlink()
+    assert _cli(rig_yml, check, out) == 3
+    assert "no raw.csv in" in capsys.readouterr().err and not out.exists()
+
+
+def test_a_retest_replaces_only_its_devices_and_keeps_the_full_check_s_window(tmp_path):
+    out = tmp_path / "preflight" / "last.json"
+    checks = out.parent / "checks"
+    rig_yml, full_check = _dome_run(checks / "20261214-193005")
+    assert _cli(rig_yml, full_check, out) == 0
     full = json.loads(out.read_text(encoding="utf-8"))
     # the retest: only the projector, which now fails
-    _, again = _dome_run(tmp_path / "retest", [("Projector", "frames", "50", ""), ("Projector", "seconds", "5", "")])
+    _, again = _dome_run(checks / "20261214-193100", [("Projector", "frames", "50", ""), ("Projector", "seconds", "5", "")])
     assert _cli(rig_yml, again, out, "--only", "Projector", "--previous", str(out)) == 1
     merged = json.loads(out.read_text(encoding="utf-8"))
     assert (merged["at"], merged["rigYmlSha256"], merged["checkCommit"]) == (full["at"], full["rigYmlSha256"], "abc")
     assert merged["retested"] == ["Projector"] and not merged["passed"]
+    assert merged["checks"] == ["20261214-193005", "20261214-193100"]
     projector = next(d for d in merged["devices"] if d["device"] == "Projector")
     assert projector["why"].startswith("10.0 frames/s drawn") and "retestedAt" in projector
+    assert projector["plot"] == "checks/20261214-193100/Projector.png" and (out.parent / projector["plot"]).is_file()
     assert [d for d in merged["devices"] if d["device"] != "Projector"] == \
-        [d for d in full["devices"] if d["device"] != "Projector"], "the others stand as the full check left them"
+        [d for d in full["devices"] if d["device"] != "Projector"], "the others stand as the full check left them, plots too"
     # a second retest, the projector passing again: the names accumulate, the record passes
-    _, third = _dome_run(tmp_path / "third", [("Projector", m, v, "") for m, v in PROJECTED])
+    _, third = _dome_run(checks / "20261214-193200", [("Projector", m, v, "") for m, v in PROJECTED])
     assert _cli(rig_yml, third, out, "--only", "Projector,SpeakerArray", "--previous", str(out)) == 0
     record = json.loads(out.read_text(encoding="utf-8"))
     assert record["passed"] and record["retested"] == ["Projector", "SpeakerArray"] and record["at"] == full["at"]
+    assert record["checks"] == ["20261214-193005", "20261214-193100", "20261214-193200"]
 
 
 @pytest.mark.parametrize("spoil, reason", [
     (None, "there is no earlier record"),
     (lambda r: "not json", "the earlier record does not read"),
+    (lambda r: json.dumps({k: v for k, v in r.items() if k != "checks"}), "the earlier record names no check it was judged from"),
     (lambda r: json.dumps({**r, "rigYmlSha256": "0"}), "rig.yml has changed since the last full check"),
     (lambda r: json.dumps({**r, "checkCommit": "def"}), "the check has changed since the last full check"),
 ])
 def test_a_retest_without_a_record_it_can_stand_on_is_refused(tmp_path, capsys, spoil, reason):
-    rig_yml, raw = _dome_run(tmp_path / "run")
+    rig_yml, check = _dome_run(tmp_path / "checks" / "20261214-193005")
     previous = tmp_path / "last.json"
-    assert _cli(rig_yml, raw, previous) == 0
+    assert _cli(rig_yml, check, previous) == 0
     if spoil is None:
         previous.unlink()
     else:
         previous.write_text(spoil(json.loads(previous.read_text(encoding="utf-8"))), encoding="utf-8")
     out = tmp_path / "out" / "last.json"
     capsys.readouterr()
-    assert _cli(rig_yml, raw, out, "--only", "Projector", "--previous", str(previous)) == 2
+    assert _cli(rig_yml, check, out, "--only", "Projector", "--previous", str(previous)) == 2
     assert capsys.readouterr().err.startswith(f"a full Preflight Check is needed: {reason}")
     assert not out.parent.exists(), "nothing written"
+    assert json.loads(judge.record_path(check).read_text(encoding="utf-8"))["checks"] == ["20261214-193005"], \
+        "the refused retest leaves the check's own verdict as its full judgement wrote it"
+
+
+# The reduced recordings (plan v9 Stage H): kept for every check, so the judge's measures can be run again on them.
+
+
+def test_the_judge_writes_the_reduced_recordings_16_bit_mono(tmp_path):
+    from coen_qc_preflight_rig import microphone, reduced
+
+    out = tmp_path / "preflight" / "last.json"
+    rig_yml, check = _dome_run(out.parent / "checks" / "20261214-193005")
+    assert _cli(rig_yml, check, out) == 0
+    speakers, mic = check / "SpeakerArray-24k.wav", check / "Microphone-UltraMic-96k.wav"
+    assert (reduced.speakers_path(check), reduced.microphone_path(check, "Microphone-UltraMic")) == (speakers, mic)
+    s, m = microphone.read(speakers), microphone.read(mic)
+    assert (s.rate, s.channels, s.bits, m.rate, m.channels, m.bits) == (24000, 1, 16, 96000, 1, 16)
+    full = microphone.read(judge.speaker_path(check))
+    burst = microphone.read(judge.burst_path(check, "Microphone-UltraMic"))
+    assert abs(s.samples.size - full.samples.size / 8) <= 1 and abs(m.samples.size - burst.samples.size / 2) <= 1, \
+        "the whole burst, at half the rate"
+    assert speakers.stat().st_size + mic.stat().st_size < 1e6
+
+
+def test_a_retest_without_the_recordings_writes_no_reduced_copy(tmp_path):
+    out = tmp_path / "preflight" / "last.json"
+    checks = out.parent / "checks"
+    rig_yml, full = _dome_run(checks / "20261214-193005")
+    assert _cli(rig_yml, full, out) == 0
+    again = _raw(checks / "20261214-193100", [("Projector", m, v, "") for m, v in PROJECTED])
+    assert _cli(rig_yml, again, out, "--only", "Projector", "--previous", str(out)) == 0
+    assert not list(again.glob("*-*k.wav"))
+
+
+@pytest.mark.parametrize("heard, latency_ms", [((True, True, True), 60), ((True, False, True), 170), ((False, True, True), 0),
+                                               ((True, False, False), 250)])
+def test_the_speaker_verdict_on_the_24_khz_copy_is_the_full_one_s(tmp_path, heard, latency_ms):
+    import shutil
+
+    from coen_qc_preflight_rig import reduced
+
+    full_check, small_check = tmp_path / "full", tmp_path / "small"
+    full_check.mkdir(), small_check.mkdir()
+    rig_yml = _with_mic(tmp_path)
+    _wav(full_check, _bursts(heard, latency_ms=latency_ms), name="SpeakerArray.wav")
+    reduced.write_all(full_check, judge.speaker_path(full_check), {})
+    shutil.copy(reduced.speakers_path(full_check), judge.speaker_path(small_check))
+    planned = plan.plan(rig.load(rig_yml))
+    device = next(d for d in planned if d.kind == "speakerArray")
+    limits = yaml.safe_load(THRESHOLDS.read_text(encoding="utf-8"))["speakerArray"]
+    full_why, full_found = judge.speaker_verdict(device, planned, {}, limits, full_check)
+    small_why, small_found = judge.speaker_verdict(device, planned, {}, limits, small_check)
+    assert small_why == full_why or re.sub(r"\d+", "N", small_why) == re.sub(r"\d+", "N", full_why)
+    assert [s["heard"] for s in small_found.get("speakers", [])] == [s["heard"] for s in full_found.get("speakers", [])]
+    assert abs(small_found["offsetMs"] - full_found["offsetMs"]) <= 5
+    heard_db = [(a["aboveFloorDb"], b["aboveFloorDb"]) for a, b in zip(full_found.get("speakers", []), small_found.get("speakers", []))
+                if a["heard"]]
+    assert all(abs(a - b) <= 1.5 for a, b in heard_db), heard_db
+
+
+@pytest.mark.parametrize("fixture, passes", [("microphone-exclusive.wav", True), ("microphone-openal.wav", False)])
+def test_the_ultrasound_survives_at_96_khz(tmp_path, fixture, passes):
+    # 24-40 kHz is under the 96 kHz copy's 48 kHz Nyquist: its level is the full burst's less the 3 dB a broadband
+    # sound loses per bin at half the rate (the same density over half the bandwidth), and the shared path's
+    # nothing-above-24-kHz still reads as nothing.
+    import shutil
+
+    from coen_qc_preflight_rig import microphone, reduced
+
+    burst = judge.burst_path(tmp_path, "Microphone-UltraMic")
+    shutil.copy(FIXTURES / fixture, burst)
+    (small,) = reduced.write_all(tmp_path, tmp_path / "none.wav", {"Microphone-UltraMic": burst})
+    full, reduced_burst = microphone.read(burst), microphone.read(small)
+    first = microphone.Burst(full.rate, 1, 16, full.samples[: full.rate])
+    above = microphone.band_db(reduced_burst) - microphone.floor_db()
+    expected = microphone.band_db(first) - 10 * np.log10(full.rate / reduced.MICROPHONE_RATE) - microphone.floor_db()
+    if passes:
+        assert abs(above - expected) < 1.0, (above, expected)
+        assert above >= MIC_LIMITS["minUltrasoundDb"]
+    else:
+        assert above < MIC_LIMITS["minUltrasoundDb"]
+
+
+def test_the_resampler_keeps_a_tone_in_band_and_removes_one_above_the_new_nyquist():
+    from coen_qc_preflight_rig import reduced
+
+    t = np.arange(192000) / 192000
+    for hz, kept in ((8000, True), (30000, False)):
+        y = reduced.resample(1000 * np.sin(2 * np.pi * hz * t), 192000, 24000)
+        assert y.size == 24000
+        rms = np.sqrt(np.mean(y[500:-500] ** 2))
+        assert (abs(rms - 1000 / np.sqrt(2)) < 10) if kept else rms < 1, (hz, rms)
+    z = reduced.resample(np.sin(2 * np.pi * 8000 * np.arange(250000) / 250000), 250000, 24000)
+    assert z.size == 24000 and abs(np.sqrt(np.mean(z[500:-500] ** 2)) - 1 / np.sqrt(2)) < 0.01

@@ -6,7 +6,7 @@
                  xmlns:orcl="clr-namespace:CoenRigs.Control;assembly=CoenRigs.Control"
                  xmlns:lv="clr-namespace:CoenRigs.LiveView;assembly=CoenRigs.LiveView"
                  xmlns="https://bonsai-rx.org/2018/workflow">
-  <Description>The behaviour boxes' preflight, run from app-rig-control's Preflight page and card as the test mouse: the boxes' rig list (CoenRigs.Blocks BBoxHardware) opens and readies every device as the box task does, no experiment folder (NoExperimentFolder), and the lab's check (CoenRigs.Devices PreflightChecks) counts each rig.yml device from its piece's data (the rig list's taps, CoenRigs.Blocks BBoxHardwareTaps) and, from Go, writes the raw rows to RawFile with the questions of TaskPath (config\task-bbox.yml). A device that fails as it opens stops the preflight naming it, as it stops the task. Pulse and Reset on BehaviorBoard-Main are the board's ManualPulses piece. coen_qc_preflight_rig.judge applies the thresholds.</Description>
+  <Description>The behaviour boxes' preflight, run from app-rig-control's Preflight page and card as the test mouse: the boxes' rig list (CoenRigs.Blocks BBoxHardware) opens and readies every device as the box task does, no experiment folder (NoExperimentFolder), and the lab's check (CoenRigs.Devices PreflightChecks) counts each rig.yml device from its piece's data (the rig list's taps, CoenRigs.Blocks BBoxHardwareTaps). The session stays at Ready: every check is the controller's Check command (PreflightChecks, with no Go), each in its own folder under ChecksFolder, its devices counted for TaskPath's countSeconds (config\task-bbox.yml); the box has no parts of its own (PartKinds empty), so a check is done on its count. A device that fails as it opens stops the preflight naming it, as it stops the task. Pulse and Reset on BehaviorBoard-Main are the board's ManualPulses piece. coen_qc_preflight_rig.judge applies the thresholds.</Description>
   <Workflow>
     <Nodes>
       <Expression xsi:type="ExternalizedMapping">
@@ -25,7 +25,7 @@
       </Expression>
       <Expression xsi:type="GroupWorkflow">
         <Name>Initialization</Name>
-        <Description>The experiment controller (CoenRigs.Control, ExperimentControl, TCP 5561 on this machine), with no commands of its own: Pulse and Reset are the board's ManualPulses' and Confirm is PreflightChecks'. EndAfterStop ends headless Bonsai when it is still running 2 s after the controller's stop.</Description>
+        <Description>The experiment controller (CoenRigs.Control, ExperimentControl, TCP 5561 on this machine), with no commands of its own: Pulse and Reset are the board's ManualPulses' and Check is PreflightChecks'. EndAfterStop ends headless Bonsai when it is still running 2 s after the controller's stop.</Description>
         <Workflow>
           <Nodes>
             <Expression xsi:type="ExternalizedMapping">
@@ -68,13 +68,13 @@
         </Workflow>
       </Expression>
       <Expression xsi:type="ExternalizedMapping">
-        <Property Name="RawFile" Description="Where the raw rows go; a launch property." />
-        <Property Name="TaskPath" Description="The task file app-rig-control writes at Go: config\task-bbox.yml with the form's edits." />
-        <Property Name="Devices" Description="The devices this run checks, by rig.yml name separated by commas (a retest); empty checks every device. Every device opens either way." />
+        <Property Name="ChecksFolder" Description="The folder each check's own folder is made in (its Id: check.json, raw.csv); a launch property." />
+        <Property Name="TaskPath" Description="The task file: config\task-bbox.yml as app-rig-control writes it before the launch." />
       </Expression>
       <Expression xsi:type="IncludeWorkflow" Path="CoenRigs.Devices:PreflightChecks.bonsai">
-        <RawFile>preflight-raw.csv</RawFile>
+        <ChecksFolder>preflight\checks</ChecksFolder>
         <TaskPath>..\config\task-bbox.yml</TaskPath>
+        <PartKinds />
       </Expression>
       <Expression xsi:type="IncludeWorkflow" Path="CoenRigs.Blocks:BBoxHardwareTaps.bonsai" />
       <Expression xsi:type="lv:StreamDevices">

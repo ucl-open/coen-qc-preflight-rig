@@ -1,8 +1,9 @@
 """Which speakers the microphone heard (Pip, 13 Dec 2026: timed slots, the microphone decides, failures named).
 
-From Go, SpeakerTest in src\\dome.bonsai sends the mixer one test sound per rig.yml speaker, in rig.yml's order, queued
-back to back on the sound card's clock: each a SLOT_MS slot that starts with a BURST_MS tone at TONE_HZ on that speaker's
-channel alone. SpeakerRecording writes the microphone from Go for RECORD_SECONDS beside the raw rows. The first slot
+At each check of SpeakerArray, SpeakerTest in src\\dome.bonsai sends the mixer one test sound per rig.yml speaker, in
+rig.yml's order, queued back to back on the sound card's clock: each a SLOT_MS slot that starts with a BURST_MS tone at
+TONE_HZ on that speaker's channel alone. SpeakerRecording writes the microphone from the check's start for
+record_seconds(speakers) as the check's SpeakerArray.wav. The first slot
 starts in the recording a little after its start (the sound card's output and the microphone's buffers): that offset
 is found over a whole slot period (0 to SLOT_MS, so a delay past thresholds.yml's maxLatencyMs is measured, never
 folded into the next slot) as the one that puts the most of the band's energy in the burst windows; the judge fails an
@@ -20,7 +21,7 @@ SLOT_MS = 300  # each speaker's slot: its burst, then quiet
 BURST_MS = 100  # the tone at each slot's start (SpeakerTest's first FunctionGenerator, at 48 kHz)
 TONE_HZ = 8000  # inside the dome speakers' equalised band (the background noise's 1.5-24 kHz) and the UltraMic's
 QUIET_MS = 100  # each slot's last part, the room's floor before the next burst
-RECORD_SECONDS = 12  # SpeakerRecording's length from Go: 31 speakers (a 32-channel card less its sync) and the latency
+LATENCY_ALLOWED_MS = 180  # thresholds.yml's maxLatencyMs, which SpeakerRecording's length adds to the slots
 FRAME_MS = 5  # the envelope's step
 SAME = 0.9  # a whole slot late is taken only when the bursts at no delay are under this share of its energy
 
@@ -53,6 +54,12 @@ def envelope(samples: np.ndarray, rate: int, band: tuple[float, float]) -> np.nd
 def needed_seconds(count: int) -> float:
     """The recording that holds `count` slots however late within the slot period searched."""
     return (SLOT_MS + count * SLOT_MS) / 1000
+
+
+def record_seconds(count: int) -> float:
+    """SpeakerRecording's length for `count` speakers: the slots however late, and the latency allowed (its
+    SpeakerRecordingTime, (count + 1) x 0.3 + 0.18 s)."""
+    return needed_seconds(count) + LATENCY_ALLOWED_MS / 1000
 
 
 def hear(samples: np.ndarray, rate: int, count: int, band: tuple[float, float]) -> Heard | None:

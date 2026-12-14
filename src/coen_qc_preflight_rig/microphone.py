@@ -1,4 +1,4 @@
-"""A microphone's preflight burst (the WAV the workflow writes beside the raw rows): its format, its level and its
+"""A microphone's preflight burst (the WAV the workflow writes into the check's folder): its format, its level and its
 ultrasound, each against the 16-bit rounding floor.
 
 The band method is the rig tests' (`K:\\scratch\\rig-tests-2026-12-02\\ultramic-node\\wavbands.py`: mean power of the

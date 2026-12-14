@@ -90,18 +90,18 @@ def display(path, hz=240, state="ok", why=""):
                                 "expected": "1920x1080@240Hz", "why": why}), encoding="utf-8")
 
 
-def write_good(raw: Path) -> None:
-    """A dome whose projector's timing passes, beside `raw`: what test_preflight's dome rows judge with."""
-    recording(pt.recording_path(raw))
-    display(pt.display_path(raw))
+def write_good(check: Path) -> None:
+    """A dome whose projector's timing passes, in the check's folder: what test_preflight's dome rows judge with."""
+    recording(pt.recording_path(check))
+    display(pt.display_path(check))
 
 
 def _lines(tmp_path, rig_yml=FIXTURES / "GREEN-DOME-1.yml", show=None, **made):
     raw = tmp_path / "raw.csv"
-    recording(pt.recording_path(raw), **made)
-    display(pt.display_path(raw), **(show or {}))
+    recording(pt.recording_path(raw.parent), **made)
+    display(pt.display_path(raw.parent), **(show or {}))
     raw.write_text("device,measure,value,detail\n", encoding="utf-8")
-    return pt.judge(raw, rig.load(rig_yml), LIMITS)
+    return pt.judge(raw.parent, rig.load(rig_yml), LIMITS)
 
 
 def _failed(lines):
@@ -128,10 +128,10 @@ def test_a_dome_at_240_hz_passes_every_line(tmp_path, per_cycle):
 
 
 def test_black_frames_before_the_pattern_s_white_lead_are_dropped(tmp_path):
-    # lib-coen-rigs' ProjectorFrames rows of frames drawn just before Go can reach the recording first, black (SyncSquare's
-    # level before the preflight sends); read drops every frame before the first white one, so the judge is unchanged.
+    # lib-coen-rigs' ProjectorFrames rows of frames drawn just before the check can reach the recording first, black
+    # (SyncSquare's level before the first check); read drops every frame before the first white one, so the judge is unchanged.
     raw = tmp_path / "raw.csv"
-    path = pt.recording_path(raw)
+    path = pt.recording_path(raw.parent)
     recording(path)
     head, body = path.read_text(encoding="utf-8").split("\n", 1)
     first = min(float(r.split(",")[1]) for r in body.splitlines() if r.startswith("frame,"))
@@ -139,9 +139,9 @@ def test_black_frames_before_the_pattern_s_white_lead_are_dropped(tmp_path):
     path.write_text(head + "\n" + early + body, encoding="utf-8")
     rec = pt.read(path)
     assert rec.frames[0][1] == 0 and rec.frames[0][2] == 1
-    display(pt.display_path(raw))
+    display(pt.display_path(raw.parent))
     raw.write_text("device,measure,value,detail\n", encoding="utf-8")
-    lines = pt.judge(raw, rig.load(FIXTURES / "GREEN-DOME-1.yml"), LIMITS)
+    lines = pt.judge(raw.parent, rig.load(FIXTURES / "GREEN-DOME-1.yml"), LIMITS)
     assert _failed(lines) == set() and lines["bonsai"]["dropped"] == 0, lines
 
 
@@ -264,19 +264,19 @@ def test_the_display_s_mode_is_named_when_the_loop_fails(tmp_path):
 
 def test_a_display_not_read_fails(tmp_path):
     raw = tmp_path / "raw.csv"
-    recording(pt.recording_path(raw))
+    recording(pt.recording_path(raw.parent))
     raw.write_text("x\n", encoding="utf-8")
-    lines = pt.judge(raw, rig.load(FIXTURES / "GREEN-DOME-1.yml"), LIMITS)
-    assert _failed(lines) == {"display"} and "raw-Display.json" in lines["display"]["why"]
+    lines = pt.judge(raw.parent, rig.load(FIXTURES / "GREEN-DOME-1.yml"), LIMITS)
+    assert _failed(lines) == {"display"} and "Display.json" in lines["display"]["why"]
     assert _failed(_lines(tmp_path, show={"state": "remote", "why": "read in a Remote Desktop session"})) == {"display"}
 
 
 def test_the_virtual_rig_s_projector_is_not_measured_and_never_fails(tmp_path):
     # app-rig-control's Virtual Rig writes its display as "simulated" and no timing recording: no line fails.
     raw = tmp_path / "raw.csv"
-    display(pt.display_path(raw), state="simulated", why="the Virtual Rig has no projector")
+    display(pt.display_path(raw.parent), state="simulated", why="the Virtual Rig has no projector")
     raw.write_text("x\n", encoding="utf-8")
-    lines = pt.judge(raw, rig.load(FIXTURES / "GREEN-DOME-1.yml"), LIMITS)
+    lines = pt.judge(raw.parent, rig.load(FIXTURES / "GREEN-DOME-1.yml"), LIMITS)
     assert set(lines) == set(pt.KEYS)
     assert all(v["ok"] is None and v["why"] == pt.VIRTUAL for v in lines.values()) and pt.verdict(lines) == ""
     entry = {"ok": True, "why": ""}
@@ -286,9 +286,9 @@ def test_the_virtual_rig_s_projector_is_not_measured_and_never_fails(tmp_path):
 
 def test_no_recording_fails_bonsai_and_measures_nothing_after_it(tmp_path):
     raw = tmp_path / "raw.csv"
-    display(pt.display_path(raw))
+    display(pt.display_path(raw.parent))
     raw.write_text("x\n", encoding="utf-8")
-    lines = pt.judge(raw, rig.load(FIXTURES / "GREEN-DOME-1.yml"), LIMITS)
+    lines = pt.judge(raw.parent, rig.load(FIXTURES / "GREEN-DOME-1.yml"), LIMITS)
     assert _failed(lines) == {"bonsai"} and lines["light"]["ok"] is None and lines["photodiode"]["ok"] is None
 
 
@@ -314,13 +314,12 @@ def test_the_judge_puts_the_lines_on_the_projector_s_entry_and_fails_it(tmp_path
     rows = [(d, "messages", "9", "") for d in ("BehaviorBoard-Main", "TimestampGeneratorGen3-Main", "StepperDriver-A",
                                                 "StepperDriver-B", "LicketySplit-Left", "LicketySplit-Right")] + \
            [(d, m, v, "") for d in ("Camera-Face", "Camera-Pupil", "Camera-Body") for m, v in (("frames", "250"), ("seconds", "5"))] + \
-           [("SpeakerArray", f"sounds:{s}", "1", "") for s in ("left", "right", "centre")] + [("SpeakerArray", "person", "1", "")] + \
-           [("Projector", m, v, "") for m, v in (("frames", "1200"), ("seconds", "5"), ("person", "1"))]
+           [("Projector", m, v, "") for m, v in (("frames", "1200"), ("seconds", "5"))]
     raw = tmp_path / "raw.csv"
-    recording(pt.recording_path(raw), latency_ms=40.0)
-    display(pt.display_path(raw))
+    recording(pt.recording_path(raw.parent), latency_ms=40.0)
+    display(pt.display_path(raw.parent))
     raw.write_text("device,measure,value,detail\n" + "".join(",".join(r) + "\n" for r in rows), encoding="utf-8")
-    record = judge.judge(FIXTURES / "GREEN-DOME-1.yml", raw, THRESHOLDS, "GREEN-DOME-1", "abc")
+    record = judge.judge(FIXTURES / "GREEN-DOME-1.yml", raw.parent, THRESHOLDS, "GREEN-DOME-1", "abc")
     projector = next(d for d in record["devices"] if d["device"] == "Projector")
     assert not record["passed"] and not projector["ok"]
     assert set(projector["timing"]) == set(pt.KEYS)

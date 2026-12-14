@@ -57,7 +57,7 @@ def test_the_check_is_the_lab_s_with_no_experiment_folder(wf):
     assert wf.text.count(f'Path="{lint.PREFLIGHT_CHECKS}"') == 1
     assert lint.no_experiment_folder_problems(wf) == []
     assert lint.undeclared_commands(wf) == [] and lint.declared_twice(wf) == []
-    assert ("PreflightChecks", "command", "Confirm") in lint.control_declarations(wf)
+    assert ("PreflightChecks", "command", "Check") in lint.control_declarations(wf)
 
 
 def test_its_task_file_is_the_rig_kind_s(wf):
@@ -65,10 +65,9 @@ def test_its_task_file_is_the_rig_kind_s(wf):
     (checks,) = [e for e in wf.root.iter(W + "Expression") if e.get("Path") == lint.PREFLIGHT_CHECKS]
     assert checks.findtext(W + "TaskPath") == f"..\\config\\{task}"
     doc = yaml.safe_load((ROOT / "config" / task).read_text(encoding="utf-8"))
-    assert set(doc) == {"countSeconds", "questions"} and 1 <= doc["countSeconds"] <= 60
     # Nothing is asked of the person (Pip, 13 Dec 2026): the microphone hears the speakers, the photodiode sees the
-    # projector's square; the judge holds no kind to a person's answer.
-    assert doc["questions"] == {}
+    # projector's square; the lib's task file has no questions (lib-coen-rigs 2.0.0 refuses the key).
+    assert set(doc) == {"countSeconds"} and 1 <= doc["countSeconds"] <= 60
     thresholds = yaml.safe_load((ROOT / "config" / "thresholds.yml").read_text(encoding="utf-8"))
     assert not [k for k, v in thresholds.items() if "personConfirms" in v]
 
@@ -88,26 +87,56 @@ def _combinator(node) -> str:
     return node.find(W + "Combinator").get(XSI) if node.find(W + "Combinator") is not None else ""
 
 
-def test_each_speaker_s_burst_is_sent_once_at_go_and_counted():
-    # Pip, 13 Dec 2026: the microphone decides, no person asked. Every speaker's sound goes to the mixer once at Go (no
-    # question, no Confirm); each sound past the rig list's SpeakerMixer (MixerStimulusSounds) is still counted per rig.yml
-    # speaker into PreflightChecks' SpeakerSounds, the live devices metric; each at the lab's default level.
+def _inner(node):
+    """A SelectMany's nested workflow: its nodes and edges."""
+    return lint.nodes_and_edges(node.find(W + "Workflow"))
+
+
+def _part(wf, group_name, select_many):
+    """A part's group and its SelectMany's inner nodes and edges, checking the part's shape: CheckStarted, ChecksOfKind
+    its kind, the SelectMany, then CheckPartDone; inside, the check from WorkflowInput into an AsyncSubject, a writer's
+    output into PartDone of the same kind with that check. Gives (kind, inner nodes, inner edges)."""
+    _, nodes, edges = _group(wf, group_name)
+    names = [n.findtext(W + "Name") for n in nodes]
+    (many,) = [i for i, n in enumerate(nodes) if n.get(XSI) == "rx:SelectMany" and n.findtext(W + "Name") == select_many]
+    (kind_node,) = [a for a, b, _ in edges if b == many]
+    assert _combinator(nodes[kind_node]) == "dev:ChecksOfKind"
+    kind = nodes[kind_node].findtext(".//{clr-namespace:CoenRigs.Devices;assembly=CoenRigs.Devices}Kind")
+    assert [names[a] for a, b, _ in edges if b == kind_node] == ["CheckStarted"]
+    assert [(nodes[b].get(XSI), names[b]) for a, b, _ in edges if a == many] == [("MulticastSubject", "CheckPartDone")]
+    inner, inner_edges = _inner(nodes[many])
+    inner_names = [n.findtext(W + "Name") for n in inner]
+    (done,) = [i for i, n in enumerate(inner) if _combinator(n) == "dev:PartDone"]
+    assert inner[done].findtext(".//{clr-namespace:CoenRigs.Devices;assembly=CoenRigs.Devices}Kind") == kind
+    check = inner_names[1]
+    assert inner[0].get(XSI) == "WorkflowInput" and inner[1].get(XSI) == "rx:AsyncSubject" and (0, 1, "Source1") in inner_edges
+    assert {label: inner_names[a] for a, b, label in inner_edges if b == done}["Source2"] == check
+    return kind, inner, inner_edges
+
+
+def test_each_check_of_the_speakers_sends_every_burst_once():
+    # Pip, 13 Dec 2026: the microphone decides, no person asked. At each check of SpeakerArray (CheckStarted, ChecksOfKind
+    # speakerArray) every speaker's sound goes to the mixer once, the sounds made once at Start (TestSounds); each at
+    # the lab's default level. The sends never complete, so StimulusSounds never does.
     wf = lint.Workflow(ROOT, "dome.bonsai")
     group, nodes, edges = _group(wf, "SpeakerTest")
-    (count,) = [i for i, n in enumerate(nodes) if _combinator(n) == "p1:CountSpeakerSounds"]
-    fed = {label: nodes[a].findtext(W + "Name") for a, b, label in edges if b == count}
-    assert fed == {"Source1": "MixerStimulusSounds", "Source2": "RigConfigs"}
-    assert [nodes[b].findtext(W + "Name") for a, b, _ in edges if a == count] == ["SpeakerSounds"]
+    names = [n.findtext(W + "Name") for n in nodes]
     text = ET.tostring(group, encoding="unicode")
     # -30 dBFS RMS is measured outside the silent part (lib SoundLevel rule, Nov 2026), so the workflow value stays -30.
     assert text.count(":SpeakerBuffer") == 1 and "LevelDbfs>-30<" in text
-    assert "Prompt" not in text and "Confirms" not in text and "rx:Timer" not in text
-    (send,) = [i for i, n in enumerate(nodes) if n.findtext(W + "Name") == "StimulusSounds"]
-    (zip_,) = [i for i, n in enumerate(nodes) if _combinator(n) == "rx:Zip" and any(b == i and nodes[a].findtext(W + "Name") == "TestSounds" for a, b, _ in edges)]
-    (take,) = [a for a, b, label in edges if b == zip_ and label == "Source1"]
-    assert _combinator(nodes[take]) == "rx:Take" and nodes[take].findtext(".//" + "{clr-namespace:Bonsai.Reactive;assembly=Bonsai.Core}Count") == "1"
-    assert [nodes[a].findtext(W + "Name") for a, b, _ in edges if b == take] == ["SpeakerArrayGo"]
-    assert send > zip_
+    assert "CountSpeakerSounds" not in wf.text and "SpeakerSounds" not in wf.text and "Confirm" not in wf.text
+    sends = [i for i, n in enumerate(nodes) if n.get(XSI) == "MulticastSubject" and names[i] == "StimulusSounds"]
+    (merge,) = [a for a, b, _ in edges if b in sends and _combinator(nodes[a]) == "rx:Merge"]
+    (bursts,) = [a for a, b, _ in edges if b == merge]
+    assert names[bursts] == "Bursts" and nodes[bursts].get(XSI) == "rx:SelectMany"
+    (kind,) = [a for a, b, _ in edges if b == bursts]
+    assert _combinator(nodes[kind]) == "dev:ChecksOfKind"
+    assert nodes[kind].findtext(".//{clr-namespace:CoenRigs.Devices;assembly=CoenRigs.Devices}Kind") == "speakerArray"
+    assert [names[a] for a, b, _ in edges if b == kind] == ["CheckStarted"]
+    inner, inner_edges = _inner(nodes[bursts])
+    inner_names = [n.findtext(W + "Name") for n in inner]
+    (take,) = [i for i, n in enumerate(inner) if _combinator(n) == "rx:Take"]
+    assert [inner_names[a] for a, b, _ in inner_edges if b == take] == ["TestSounds"]
 
 
 def test_the_slots_are_the_judge_s():
@@ -127,30 +156,34 @@ def test_the_slots_are_the_judge_s():
     limits = yaml.safe_load((ROOT / "config" / "thresholds.yml").read_text(encoding="utf-8"))["speakerArray"]
     lo, hi = limits["bandHz"]
     assert lo < speakers.TONE_HZ < hi
-    # A slot is never taken for the next, and the recording holds 31 speakers (a 32-channel card less its sync channel).
+    # A slot is never taken for the next; the recording holds every slot however late, and the latency allowed.
     assert limits["maxLatencyMs"] + speakers.BURST_MS < speakers.SLOT_MS
-    assert speakers.needed_seconds(31) <= speakers.RECORD_SECONDS
+    assert limits["maxLatencyMs"] == speakers.LATENCY_ALLOWED_MS
+    group, _, _ = _group(lint.Workflow(ROOT, "dome.bonsai"), "SpeakerTest")
+    text = ET.tostring(group, encoding="unicode")
+    slot, latency = speakers.SLOT_MS / 1000, speakers.LATENCY_ALLOWED_MS / 1000
+    assert f"TimeSpan.FromSeconds((it.Speakers.Count + 1) * {slot:g} + {latency:g})" in text
+    assert speakers.record_seconds(31) == (31 + 1) * slot + latency
 
 
-def test_the_microphone_s_recording_of_the_speakers_is_written_beside_raw_file():
-    # The judge reads <RawFile stem>-SpeakerArray.wav (judge.speaker_path): the microphone from Go, as long as the
-    # judge's RECORD_SECONDS, with RawFile mapped down from the launch property.
-    from coen_qc_preflight_rig import judge, speakers
+def test_the_microphone_s_recording_of_the_speakers_is_the_check_s_speakerarray_wav():
+    # The judge reads the check's SpeakerArray.wav (judge.speaker_path): the microphone from the check's start for
+    # SpeakerRecordingTime (TakeFor), at rig.yml's rate, then the part's end once the writer has closed it.
+    from coen_qc_preflight_rig import judge
 
     wf = lint.Workflow(ROOT, "dome.bonsai")
-    group, nodes, edges = _group(wf, "SpeakerRecording")
-    names = [n.findtext(W + "Name") for n in nodes]
-    (writer,) = [i for i, n in enumerate(nodes) if _combinator(n) == "bau:AudioWriter"]
-    assert {label for a, b, label in edges if b == writer} == {"Source1", "Source2", "Source3"}
-    assert "Microphone-UltraMic.Data" in names and names.count("SpeakerArrayGo") == 2
-    text = ET.tostring(group, encoding="unicode").replace("&quot;", '"')
-    assert 'it.Remove(it.LastIndexOf(".")) + "-SpeakerArray.wav"' in text
-    assert f"DueTime>PT{speakers.RECORD_SECONDS}S</" in text
-    top, top_edges = _top(wf)
-    at = [i for i, n in enumerate(top) if n.findtext(W + "Name") == "SpeakerRecording"]
-    (raw,) = [i for i, n in enumerate(top) if [p.get("Name") for p in n.iter(W + "Property")] == ["RawFile"]]
-    assert [(raw, at[0])] == [(a, b) for a, b, _ in top_edges if b in at]
-    assert judge.speaker_path(Path("C:/c/preflight/raw.csv")).name == "raw-SpeakerArray.wav"
+    kind, inner, inner_edges = _part(wf, "SpeakerRecording", "Recording")
+    assert kind == "speakerArray"
+    names = [n.findtext(W + "Name") for n in inner]
+    (writer,) = [i for i, n in enumerate(inner) if _combinator(n) == "bau:AudioWriter"]
+    feeds = {label: a for a, b, label in inner_edges if b == writer}
+    assert set(feeds) == {"Source1", "Source2", "Source3"}
+    assert _combinator(inner[feeds["Source1"]]) == "p1:TakeFor"
+    assert {label: names[a] for a, b, label in inner_edges if b == feeds["Source1"]} == \
+        {"Source1": "Microphone-UltraMic.Data", "Source2": "SpeakerRecordingTime"}
+    text = ET.tostring(inner[feeds["Source2"]], encoding="unicode") + "".join(ET.tostring(n, encoding="unicode") for n in inner)
+    assert 'it.Folder + "SpeakerArray.wav"' in text.replace("&quot;", '"')
+    assert judge.speaker_path(Path("C:/c/preflight/checks/20261214-193005")).name == "SpeakerArray.wav"
 
 
 def _top(wf):
@@ -186,6 +219,9 @@ def test_a_white_field_lies_under_the_sync_square():
     assert field < timing
     assert not [a for a, b, _ in edges if b == field]
     group = nodes[field]
+    # On from Start (as the photodiode check was measured) and at every check, whatever its devices: no ChecksOfKind.
+    # The WhiteField command turns it off or on by hand (test_the_dome_s_by_hand_commands).
+    assert "ChecksOfKind" not in ET.tostring(group, encoding="unicode")
     assert any(e.get(XSI) == "SubscribeSubject" and e.findtext(W + "Name") == "DrawStimuli" for e in group.iter(W + "Expression"))
     (quad,) = [e for e in group.iter(W + "Expression") if e.get("Path") == "BonVision:Primitives.DrawQuad.bonsai"]
     got = [float(quad.findtext(W + k)) for k in ("ExtentX", "ExtentY", "LocationX", "LocationY", "ColorR", "ColorG", "ColorB", "ColorA")]
@@ -237,23 +273,31 @@ def test_the_box_has_no_zapit_camera():
     assert ZAPIT_CAMERA_VIEW not in lint.Workflow(ROOT, "bbox.bonsai").text
 
 
-def test_the_microphone_s_first_2_s_from_go_are_written_beside_raw_file():
-    # The judge reads <RawFile stem>-Microphone-UltraMic.wav (judge.burst_path); lib-coen-rigs PR #36's names.
-    wf = lint.Workflow(ROOT, "dome.bonsai")
-    group = next(e for e in wf.root.iter(W + "Expression") if e.findtext(W + "Name") == "MicrophoneBurst")
-    nodes, edges = lint.nodes_and_edges(group.find(W + "Workflow"))
-    names = [n.findtext(W + "Name") for n in nodes]
-    (writer,) = [i for i, n in enumerate(nodes) if n.find(W + "Combinator") is not None and n.find(W + "Combinator").get(XSI) == "bau:AudioWriter"]
-    assert nodes[writer].findtext(".//{clr-namespace:Bonsai.Audio;assembly=Bonsai.Audio}Overwrite") == "true"
-    feeds = {label: a for a, b, label in edges if b == writer}
-    assert set(feeds) == {"Source1", "Source2", "Source3"}
-    assert "Microphone-UltraMic.Data" in names and names.count("ExperimentGo") == 2
-    assert 'it.Remove(it.LastIndexOf(".")) + "-Microphone-UltraMic.wav"' in ET.tostring(group, encoding="unicode").replace("&quot;", '"')
+def test_the_microphone_s_first_2_s_are_the_check_s_microphone_wav():
+    # The judge reads the check's Microphone-UltraMic.wav (judge.burst_path); lib-coen-rigs PR #36's names. The rate is
+    # read once at Start, as Microphone-UltraMic never completes.
     from coen_qc_preflight_rig import judge, microphone
 
-    assert f"<rx:DueTime>PT{microphone.BURST_SECONDS}S</rx:DueTime>" in wf.text
-
-    assert judge.burst_path(Path("C:/c/preflight/raw.csv"), "Microphone-UltraMic").name == "raw-Microphone-UltraMic.wav"
+    wf = lint.Workflow(ROOT, "dome.bonsai")
+    kind, inner, inner_edges = _part(wf, "MicrophoneBurst", "Burst")
+    assert kind == "microphone"
+    names = [n.findtext(W + "Name") for n in inner]
+    (writer,) = [i for i, n in enumerate(inner) if _combinator(n) == "bau:AudioWriter"]
+    assert inner[writer].findtext(".//{clr-namespace:Bonsai.Audio;assembly=Bonsai.Audio}Overwrite") == "true"
+    feeds = {label: a for a, b, label in inner_edges if b == writer}
+    assert set(feeds) == {"Source1", "Source2", "Source3"}
+    (until,) = [feeds["Source1"]]
+    assert _combinator(inner[until]) == "rx:TakeUntil"
+    assert {label: names[a] for a, b, label in inner_edges if b == until}["Source1"] == "Microphone-UltraMic.Data"
+    text = "".join(ET.tostring(n, encoding="unicode") for n in inner).replace("&quot;", '"')
+    assert 'it.Folder + "Microphone-UltraMic.wav"' in text
+    (timer,) = [a for a, b, label in inner_edges if b == until and label == "Source2"]
+    assert _combinator(inner[timer]) == "rx:Timer"
+    assert inner[timer].findtext(".//{clr-namespace:Bonsai.Reactive;assembly=Bonsai.Core}DueTime") == f"PT{microphone.BURST_SECONDS}S"
+    _, nodes, edges = _group(wf, "MicrophoneBurst")
+    outer = [n.findtext(W + "Name") for n in nodes]
+    assert "MicrophoneSampleRate" in outer and "Microphone-UltraMic" in outer
+    assert judge.burst_path(Path("C:/c/preflight/checks/20261214-193005"), "Microphone-UltraMic").name == "Microphone-UltraMic.wav"
 
 
 SCR = "{clr-namespace:Bonsai.Scripting.Expressions;assembly=Bonsai.Scripting.Expressions}"
@@ -265,64 +309,106 @@ def _combinator(node):
     return c.get(XSI) if c is not None else None
 
 
-def test_the_projector_s_timing_is_written_beside_raw_file():
+def test_the_projector_s_timing_is_the_check_s_projectortiming_csv():
     # Pip, 13 Dec 2026: lib-coen-rigs' sync square (ProjectorDisplay draws it; SyncSquare true white) white or black on
-    # each frame from Go in a known pattern: in each DrawStimuli tick ProjectorCode gives the bit and it goes straight
-    # into SyncSquare, drawn on that frame. ProjectorCode never completes (a multicast passes completion to its subject).
-    # The lib's frame rows (ProjectorFrames, Harp-stamped by the lib) from the pattern's first frame, with the board's
-    # DigitalInputState, go into <RawFile stem>-ProjectorTiming.csv, the file the judge reads back (projector_timing):
-    # the preflight has no experiment folder, so the lib's Projector-Display_Frames log is never written.
+    # each frame from each check of Projector in a known pattern: in each DrawStimuli tick ProjectorCode gives the bit
+    # and it goes straight into SyncSquare, drawn on that frame; a new check starts the pattern again (Switch).
+    # ProjectorCode never completes (a multicast passes completion to its subject). The lib's frame rows
+    # (ProjectorFrames, Harp-stamped by the lib) from the check's start, with the board's DigitalInputState, go into the
+    # check's ProjectorTiming.csv, the file the judge reads back (projector_timing).
     from coen_qc_preflight_rig import projector_timing
 
     wf = lint.Workflow(ROOT, "dome.bonsai")
     assert not [e for e in wf.root.iter() if (e.get(XSI) or "").endswith(":HarpNow")]  # the lib stamps the frames
-    group = next(e for e in wf.root.iter(W + "Expression") if e.findtext(W + "Name") == "ProjectorTiming")
-    nodes, edges = lint.nodes_and_edges(group.find(W + "Workflow"))
+    _, nodes, edges = _group(wf, "ProjectorTiming")
     names = [n.findtext(W + "Name") for n in nodes]
     (code,) = [i for i, n in enumerate(nodes) if _combinator(n) == "p1:ProjectorCode"]
-    assert {names[a]: label for a, b, label in edges if b == code} == {"DrawStimuli": "Source1", "ProjectorGo": "Source2"}
+    feeds = {label: a for a, b, label in edges if b == code}
+    assert names[feeds["Source1"]] == "DrawStimuli" and _combinator(nodes[feeds["Source2"]]) == "dev:ChecksOfKind"
+    assert nodes[feeds["Source2"]].findtext(".//{clr-namespace:CoenRigs.Devices;assembly=CoenRigs.Devices}Kind") == "projector"
     got = {c.tag.split("}")[1]: int(c.text) for c in nodes[code].find(W + "Combinator")}
     assert got == {"LeadFrames": 120, "CodeFrames": 511, "TailFrames": 120}
     (send,) = [b for a, b, _ in edges if a == code]
     assert (nodes[send].get(XSI), names[send]) == ("MulticastSubject", "SyncSquare")
+    assert not [b for a, b, _ in edges if a == send]
     assert not [e for e in wf.root.iter(W + "Expression") if (e.get(XSI) or "").startswith("rx:") and (e.get(XSI) or "").endswith("Subject")
                 and e.findtext("{clr-namespace:Bonsai.Reactive;assembly=Bonsai.Core}Name") == "SyncSquare"]
     cs = (ROOT / "src" / "Extensions" / "Preflight.cs").read_text(encoding="utf-8")
-    assert ".Concat(Observable.Never<bool>())" in cs and "class HarpNow" not in cs
-    (writer,) = [i for i, n in enumerate(nodes) if _combinator(n) == "p1:WriteProjectorTiming"]
-    feeds = {label: a for a, b, label in edges if b == writer}
-    assert set(feeds) == {"Source1", "Source2", "Source3"}
-    assert names[feeds["Source2"]] == f"{projector_timing.BOARD}.Data"
-    row = feeds["Source1"]  # the lib's rows as (harpTime, frameNumber, syncSquareWhite)
-    assert nodes[row].findtext(W + "Selector") == "Seconds,Value.FrameNumber,Value.SyncSquareWhite"
-    (skip,) = [a for a, b, _ in edges if b == row]
-    assert _combinator(nodes[skip]) == "rx:SkipUntil"
-    assert {(names[a] or a, label) for a, b, label in edges if b == skip} == {("ProjectorFrames", "Source1"), ("ProjectorGo", "Source2")}
-    # SkipUntil drops its trigger after the first value: on the multicast it would send one bit. The multicast feeds nothing.
-    assert not [b for a, b, _ in edges if a == send]
-    assert names.count("ProjectorGo") == 2
-    text = ET.tostring(group, encoding="unicode").replace("&quot;", '"')
-    assert 'it.Remove(it.LastIndexOf(".")) + "-ProjectorTiming.csv"' in text
-    assert projector_timing.recording_path(Path("C:/c/preflight/raw.csv")).name == "raw-ProjectorTiming.csv"
+    assert ".Switch().Concat(Observable.Never<bool>())" in cs and "class HarpNow" not in cs
+    kind, inner, inner_edges = _part(wf, "ProjectorTiming", "Timing")
+    assert kind == "projector"
+    inner_names = [n.findtext(W + "Name") for n in inner]
+    (writer,) = [i for i, n in enumerate(inner) if _combinator(n) == "p1:WriteProjectorTiming"]
+    wfeeds = {label: a for a, b, label in inner_edges if b == writer}
+    assert set(wfeeds) == {"Source1", "Source2", "Source3"}
+    assert inner_names[wfeeds["Source2"]] == f"{projector_timing.BOARD}.Data"
+    row = wfeeds["Source1"]  # the lib's rows as (harpTime, frameNumber, syncSquareWhite)
+    assert inner[row].findtext(W + "Selector") == "Seconds,Value.FrameNumber,Value.SyncSquareWhite"
+    assert [inner_names[a] for a, b, _ in inner_edges if b == row] == ["ProjectorFrames"]
+    text = "".join(ET.tostring(n, encoding="unicode") for n in inner).replace("&quot;", '"')
+    assert 'it.Folder + "ProjectorTiming.csv"' in text
+    assert projector_timing.recording_path(Path("C:/c/preflight/checks/20261214-193005")).name == "ProjectorTiming.csv"
     # The rows hold the whole pattern at 240 Hz and its light after, and the test stays seconds, never minutes.
-    seconds = float(nodes[writer].find(W + "Combinator").findtext(P1 + "RecordSeconds"))
+    seconds = float(inner[writer].find(W + "Combinator").findtext(P1 + "RecordSeconds"))
     assert sum(got.values()) / 240 + 0.2 < seconds <= 10
-    top, top_edges = _top(wf)
-    at = {n.findtext(W + "Name") or n.get("Path"): i for i, n in enumerate(top)}
-    assert [top[a].find(W + "Property").get("Name") for a, b, _ in top_edges if b == at["ProjectorTiming"]] == ["RawFile"]
+
+PART_KINDS = {"dome.bonsai": "microphone,speakerArray,projector", "bbox.bonsai": ""}
 
 
 @pytest.mark.parametrize("name", KINDS)
-def test_devices_is_a_launch_property_into_the_check(name):
-    # A retest (app-rig-control, 14 Dec 2026): the names reach PreflightChecks, which counts only those.
+def test_checks_folder_is_a_launch_property_into_the_check_and_part_kinds_names_the_parts(name):
+    # The contract (plan v9, 14 Dec 2026): ChecksFolder replaces RawFile and Devices; PartKinds names the kinds the
+    # workflow has a part for, each reporting on CheckPartDone; the box has none.
+    wf = lint.Workflow(ROOT, name)
     text = (ROOT / "src" / name).read_text(encoding="utf-8-sig")
-    assert "Devices" in re.findall(r'<Property Name="(\w+)"', text.split("CoenRigs.Devices:PreflightChecks.bonsai")[0])
+    assert re.findall(r'<Property Name="(\w+)"', text.split("CoenRigs.Devices:PreflightChecks.bonsai")[0])[-2:] == ["ChecksFolder", "TaskPath"]
+    assert "RawFile" not in text and '"Devices"' not in text and "ExperimentGo" not in text
+    (checks,) = [e for e in wf.root.iter(W + "Expression") if e.get("Path") == lint.PREFLIGHT_CHECKS]
+    assert checks.findtext(W + "ChecksFolder") == "preflight\\checks"
+    assert (checks.findtext(W + "PartKinds") or "") == PART_KINDS[name]
+    done = re.findall(r'"dev:PartDone">\s*<dev:Kind>(\w+)</dev:Kind>', text)
+    kinds = re.findall(r'"dev:ChecksOfKind">\s*<dev:Kind>(\w+)</dev:Kind>', text)
+    assert sorted(done) == sorted(filter(None, PART_KINDS[name].split(",")))
+    assert set(kinds) == set(done), "a part runs on its own kind's checks"
 
 
-def test_each_stimulus_runs_only_when_its_device_is_checked():
-    text = (ROOT / "src" / "dome.bonsai").read_text(encoding="utf-8-sig")
-    group = text[text.index("<Name>CheckedDevices</Name>"):text.index("<Name>SpeakerTest</Name>")]
-    assert re.findall(r"<dev:Device>(\w+)</dev:Device>", group) == ["SpeakerArray", "Projector"]
-    assert re.findall(r'"rx:AsyncSubject">\s*<Name>(\w+)</Name>', group) == ["SpeakerArrayGo", "ProjectorGo"]
-    white = text[text.index("<Name>WhiteField</Name>"):text.index("<Name>MicrophoneBurst</Name>")]
-    assert "<dev:Device>Projector</dev:Device>" in white
+
+BY_HAND = {"SyncSquare": "ProjectorTiming", "WhiteField": "WhiteField", "PlaySpeakers": "SpeakerTest"}
+
+
+def test_the_dome_s_by_hand_commands():
+    # Plan v9 Stage B (Pip, 14 Dec 2026): the dome's own commands, declared with descriptions; each handled in its device's
+    # group through UnlessChecking (dropped with a stderr line while a check runs, on CheckEvents) into a combinator that
+    # never completes, so no command stream ends SyncSquare or StimulusSounds for the session. The box has none.
+    wf = lint.Workflow(ROOT, "dome.bonsai")
+    declared = [(p, n) for p, kind, n in lint.control_declarations(wf) if kind == "command" and p == "DomePreflight"]
+    assert declared == [("DomePreflight", n) for n in BY_HAND]
+    assert all(c.findtext(lint.CONTROL + "Description") for c in wf.root.iter(lint.CONTROL + "Command"))
+    sends = {"SyncSquare": ("p1:SyncSquareLevel", "SyncSquare"), "PlaySpeakers": ("p1:PlaySpeakers", "StimulusSounds"),
+             "WhiteField": ("p1:WhiteFieldFrames", None)}
+    for command, group_name in BY_HAND.items():
+        _, nodes, edges = _group(wf, group_name)
+        names = [n.findtext(W + "Name") for n in nodes]
+        (on,) = [i for i, n in enumerate(nodes) if _combinator(n) == "orcl:OnCommand" and
+                 n.findtext(".//{clr-namespace:CoenRigs.Control;assembly=CoenRigs.Control}Name") == command]
+        assert [names[a] for a, b, _ in edges if b == on] == ["ControlEvents"]
+        (unless,) = [b for a, b, _ in edges if a == on]
+        assert _combinator(nodes[unless]) == "p1:UnlessChecking"
+        assert nodes[unless].find(W + "Combinator").findtext(P1 + "Command") == command
+        assert {label: names[a] for a, b, label in edges if b == unless}["Source2"] == "CheckEvents"
+        (handler,) = [b for a, b, _ in edges if a == unless]
+        combinator, subject = sends[command]
+        assert _combinator(nodes[handler]) == combinator
+        if subject:
+            assert [(nodes[b].get(XSI), names[b]) for a, b, _ in edges if a == handler] == [("MulticastSubject", subject)]
+    cs = (ROOT / "src" / "Extensions" / "Preflight.cs").read_text(encoding="utf-8")
+    for name in ("SyncSquareLevel", "PlaySpeakers"):
+        body = cs.split(f"public class {name}")[1].split("\n}\n")[0]
+        assert "OnCompleted" not in body, f"{name} must never complete"
+    # PlaySpeakers plays the check's own bursts (TestSounds, -30 dBFS, SpeakerBuffer's -1 dBFS stop) by rig.yml's names.
+    _, nodes, edges = _group(wf, "SpeakerTest")
+    names = [n.findtext(W + "Name") for n in nodes]
+    (play,) = [i for i, n in enumerate(nodes) if _combinator(n) == "p1:PlaySpeakers"]
+    assert {label: names[a] for a, b, label in edges if b == play if label != "Source1"} == {"Source2": "SpeakerNames", "Source3": "TestSounds"}
+    assert "orcl:DeclareControls" not in lint.Workflow(ROOT, "bbox.bonsai").text
+    assert not {"SyncSquare", "WhiteField", "PlaySpeakers"} & {n for _, k, n in lint.control_declarations(lint.Workflow(ROOT, "bbox.bonsai")) if k == "command"}

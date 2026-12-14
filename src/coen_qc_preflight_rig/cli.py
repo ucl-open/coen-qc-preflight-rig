@@ -1,4 +1,4 @@
-"""coen-qc-preflight-rig plan <rig.yml> | judge <rig.yml> <raw.csv> <out.json> --rig NAME [--commit SHA]
+"""coen-qc-preflight-rig plan <rig.yml> | judge <rig.yml> <check folder> <out.json> --rig NAME [--commit SHA]
 [--only A,B --previous <last.json>]."""
 
 import argparse
@@ -6,7 +6,7 @@ import json
 import sys
 from pathlib import Path
 
-from coen_qc_preflight_rig import judge, plan, plots, rig
+from coen_qc_preflight_rig import judge, plan, plots, reduced, rig
 
 REPO = Path(__file__).resolve().parents[2]
 THRESHOLDS = REPO / "config" / "thresholds.yml"
@@ -17,9 +17,9 @@ def main(argv: list[str] | None = None) -> int:
     sub = p.add_subparsers(dest="cmd", required=True)
     sp = sub.add_parser("plan", help="list the devices a rig.yml's check covers")
     sp.add_argument("rig_yml", type=Path)
-    sj = sub.add_parser("judge", help="judge a run's raw measurements and write the pass record")
+    sj = sub.add_parser("judge", help="judge one check's folder and write the pass record")
     sj.add_argument("rig_yml", type=Path)
-    sj.add_argument("raw", type=Path)
+    sj.add_argument("check", type=Path, help="the check's folder: raw.csv and the parts' files")
     sj.add_argument("out", type=Path)
     sj.add_argument("--rig", required=True)
     sj.add_argument("--commit", default=None,
@@ -36,13 +36,22 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     commit = a.commit if a.commit is not None else judge.check_commit(REPO)
     only = [n.strip() for n in a.only.split(",") if n.strip()] if a.only is not None else None
+    if not judge.raw_path(a.check).is_file():
+        print(f"no {judge.RAW} in {a.check}: the check did not finish", file=sys.stderr)
+        return 3
     try:
         if only is not None and not only:
             raise judge.FullCheckNeeded("--only names no device")
-        record = judge.judge(a.rig_yml, a.raw, a.thresholds, a.rig, commit, only)
+        record = judge.judge(a.rig_yml, a.check, a.thresholds, a.rig, commit, only)
         if only is not None:
             judge.retest(a.previous, record)  # refused before any plot is written
-        plots.draw(record, a.rig_yml, a.raw, a.thresholds, a.out)
+        try:  # the check's own files: a disk that refuses them never costs the verdict, which last.json carries
+            plots.draw(record, a.rig_yml, a.check, a.thresholds)
+            judge.write(record, judge.record_path(a.check))  # this check's own verdict, before a retest merges it
+            mics = [d.name for d in plan.plan(rig.load(a.rig_yml)) if d.kind == "microphone"]
+            reduced.write_all(a.check, judge.speaker_path(a.check), {m: judge.burst_path(a.check, m) for m in mics})
+        except OSError as error:
+            print(f"the check's plots, record.json or reduced recordings were not all written: {error}", file=sys.stderr)
         if only is not None:
             record = judge.retest(a.previous, record)
     except judge.FullCheckNeeded as error:
