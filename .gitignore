@@ -1,11 +1,13 @@
 .venv/
 __pycache__/
 .pytest_cache/
-**/.bonsai/Packages/
-**/.bonsai/Bonsai.exe
-**/.bonsai/Bonsai.exe.settings
-**/.bonsai/Settings/
-**/.bonsai/Extensions/
+# Everything Setup and the agent make in .bonsai (packages, Bonsai, the built Extensions.dll and the agent's
+# Extensions.sources.json beside it), as the dome tasks: only the four set-up files are kept
+.bonsai/**
+!.bonsai/Bonsai.config
+!.bonsai/NuGet.config
+!.bonsai/Setup.cmd
+!.bonsai/Setup.ps1
 *.layout
 src/preflight-raw.csv
 src/bin/
