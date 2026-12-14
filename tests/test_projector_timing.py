@@ -230,6 +230,15 @@ def test_more_slips_than_max_slips_fail_the_photodiode(tmp_path, per_cycle, kind
 
 
 @pytest.mark.parametrize("per_cycle", [1, 3])
+@pytest.mark.parametrize("kind", ["drop", "double"])
+def test_max_slips_pass_the_photodiode(tmp_path, per_cycle, kind):
+    """The boundary (Pip, 14 Dec 2026: maxSlips 4, minMatch 0.95): four slips, each in a stretch of its own, pass."""
+    lines = _lines(tmp_path, per_cycle=per_cycle, slip=[(kind, LEAD + k) for k in (70, 200, 330, 450)])
+    assert lines["photodiode"]["ok"], lines["photodiode"]
+    assert 0 < lines["photodiode"]["slips"] <= LIMITS["maxSlips"] == 4
+
+
+@pytest.mark.parametrize("per_cycle", [1, 3])
 def test_vsyncs_bonsai_missed_fail_bonsai_alone_the_screen_holding_the_frame(tmp_path, per_cycle):
     lines = _lines(tmp_path, per_cycle=per_cycle, missed_vsyncs={300, 301, 400, 450, 500, 550, 600})
     assert _failed(lines) == {"bonsai"} and lines["bonsai"]["dropped"] == 7
