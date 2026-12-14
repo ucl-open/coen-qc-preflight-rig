@@ -333,7 +333,7 @@ def test_the_projector_s_timing_is_the_check_s_projectortiming_csv():
     assert not [b for a, b, _ in edges if a == send]
     assert not [e for e in wf.root.iter(W + "Expression") if (e.get(XSI) or "").startswith("rx:") and (e.get(XSI) or "").endswith("Subject")
                 and e.findtext("{clr-namespace:Bonsai.Reactive;assembly=Bonsai.Core}Name") == "SyncSquare"]
-    cs = (ROOT / "src" / "Extensions" / "Preflight.cs").read_text(encoding="utf-8")
+    cs = (ROOT / "src" / "TaskLogic" / "Preflight.cs").read_text(encoding="utf-8")
     assert ".Switch().Concat(Observable.Never<bool>())" in cs and "class HarpNow" not in cs
     kind, inner, inner_edges = _part(wf, "ProjectorTiming", "Timing")
     assert kind == "projector"
@@ -401,7 +401,7 @@ def test_the_dome_s_by_hand_commands():
         assert _combinator(nodes[handler]) == combinator
         if subject:
             assert [(nodes[b].get(XSI), names[b]) for a, b, _ in edges if a == handler] == [("MulticastSubject", subject)]
-    cs = (ROOT / "src" / "Extensions" / "Preflight.cs").read_text(encoding="utf-8")
+    cs = (ROOT / "src" / "TaskLogic" / "Preflight.cs").read_text(encoding="utf-8")
     for name in ("SyncSquareLevel", "PlaySpeakers"):
         body = cs.split(f"public class {name}")[1].split("\n}\n")[0]
         assert "OnCompleted" not in body, f"{name} must never complete"
