@@ -110,6 +110,7 @@ camera:
 projector:
   meshPath: calibration/Projector-Mesh.csv
   gammaPath: calibration/Projector-Gamma.bmp
+  syncSquare: { azimuth: -130, elevation: -22.5, size: 30 }
 
 speakerArray:
   device:
