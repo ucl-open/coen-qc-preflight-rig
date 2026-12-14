@@ -1,6 +1,6 @@
 """Each check's recordings in reduced form, kept for good beside the full ones (plan v9 Stage H; Pip, 14 Dec 2026:
 "Probably can keep in very reduced form"): the speakers' recording at 24 kHz (`SpeakerArray-24k.wav`; the bursts are
-measured in 7-9 kHz) and each microphone's burst, its first second, at 96 kHz (`<device>-96k.wav`,
+measured in 7-9 kHz) and each microphone's burst, whole (2 s), at 96 kHz (`<device>-96k.wav`,
 Microphone-UltraMic-96k.wav; its ultrasound is measured in 24-40 kHz), 16-bit mono, so the judge's measures can be run
 again on them once app-rig-control has pruned the full WAVs of a passed check. Written by the judge after it judges.
 
@@ -18,7 +18,6 @@ from coen_qc_preflight_rig import microphone
 
 SPEAKERS_RATE = 24000
 MICROPHONE_RATE = 96000
-MICROPHONE_SECONDS = 1
 
 
 def speakers_path(check: Path) -> Path:
@@ -81,6 +80,5 @@ def write_all(check: Path, speakers: Path, bursts: dict[str, Path]) -> list[Path
         written.append(write(speakers_path(check), resample(b.samples, b.rate, SPEAKERS_RATE), SPEAKERS_RATE))
     for device, wav in bursts.items():
         if (b := _read(wav)) is not None:
-            first = b.samples[: MICROPHONE_SECONDS * b.rate]
-            written.append(write(microphone_path(check, device), resample(first, b.rate, MICROPHONE_RATE), MICROPHONE_RATE))
+            written.append(write(microphone_path(check, device), resample(b.samples, b.rate, MICROPHONE_RATE), MICROPHONE_RATE))
     return written

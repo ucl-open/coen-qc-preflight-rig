@@ -639,8 +639,10 @@ def test_the_judge_writes_the_reduced_recordings_16_bit_mono(tmp_path):
     s, m = microphone.read(speakers), microphone.read(mic)
     assert (s.rate, s.channels, s.bits, m.rate, m.channels, m.bits) == (24000, 1, 16, 96000, 1, 16)
     full = microphone.read(judge.speaker_path(check))
-    assert abs(s.samples.size - full.samples.size / 8) <= 1 and m.samples.size == 96000, "the burst's first second"
-    assert speakers.stat().st_size + mic.stat().st_size < 0.5e6
+    burst = microphone.read(judge.burst_path(check, "Microphone-UltraMic"))
+    assert abs(s.samples.size - full.samples.size / 8) <= 1 and abs(m.samples.size - burst.samples.size / 2) <= 1, \
+        "the whole burst, at half the rate"
+    assert speakers.stat().st_size + mic.stat().st_size < 1e6
 
 
 def test_a_retest_without_the_recordings_writes_no_reduced_copy(tmp_path):
