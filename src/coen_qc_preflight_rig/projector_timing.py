@@ -18,7 +18,7 @@ pulses in both halves of the cycle, and the line says when only one frame in two
 
 The lines, each {ok, why, numbers}:
 1. display: the projector's mode as Windows has it, read by app-rig-control (its displays.reading) and written beside
-   the raw rows (`<raw stem>-Display.json`); the pre-check that names the cause when the loop fails.
+   the check's folder (`Display.json`); the pre-check that names the cause when the loop fails.
 2. bonsai: the render loop's frames (rate, and frames missed against `renderHz` over the span).
 3. photodiode: the pattern read back (`fault` names why it failed: no line, no pattern, no light, no cycle, no
    square, dark, mismatch): each pulse slot of the light (learnt from the white lead before the pattern)
@@ -31,10 +31,11 @@ The lines, each {ok, why, numbers}:
    light at the photodiode: the middle of the delays a stretch's samples agree with, its median over the matching
    stretches held to `maxRenderToLightMs`.
 
-The recording (`<raw stem>-ProjectorTiming.csv`): `kind,harpTime,value,frame` rows, `frame` (lib-coen-rigs'
-ProjectorFrames rows from the pattern's first frame: value 1 white, 0 black; frame its frameNumber) and `photodiode`
+The recording (the check's `ProjectorTiming.csv`): `kind,harpTime,value,frame` rows, `frame` (lib-coen-rigs'
+ProjectorFrames rows from the check's start: value 1 white, 0 black; frame its frameNumber) and `photodiode`
 (register 32, DigitalInputState, as the board sent it). Rows of frames drawn just before the pattern can come first,
-black (SyncSquare's level before Go); `read` drops them, as the pattern starts white.
+black (SyncSquare's level before the first check; white after one, a longer lead); `read` drops the black, as the
+pattern starts white.
 Standard library only.
 """
 
@@ -55,14 +56,14 @@ BLIND_SHARE = 0.9  # a pulse phase lit in this share of its slots over the half-
 MIN_LEAD_PULSES = 12  # learn_light's fewest edges: fewer while the square is white is no light on white
 
 
-def recording_path(raw: Path) -> Path:
-    """Where ProjectorTiming in src\\dome.bonsai writes its rows: beside the raw rows."""
-    return Path(raw).with_name(f"{Path(raw).stem}-ProjectorTiming.csv")
+def recording_path(check: Path) -> Path:
+    """Where ProjectorTiming in src\\dome.bonsai writes its rows: the check's folder."""
+    return Path(check) / "ProjectorTiming.csv"
 
 
-def display_path(raw: Path) -> Path:
+def display_path(check: Path) -> Path:
     """Where app-rig-control writes the projector's display mode (its displays.reading) before it runs the judge."""
-    return Path(raw).with_name(f"{Path(raw).stem}-Display.json")
+    return Path(check) / "Display.json"
 
 
 @dataclass
@@ -231,7 +232,7 @@ class Readback:
     counted: list[int]  # samples inside the pattern at each delay
     window_matched: list[list[int]]  # the same per window
     window_counted: list[list[int]]
-    sampled: list[set[int]]  # the frames the samples saw at each delay (numbers from Go)
+    sampled: list[set[int]]  # the frames the samples saw at each delay (their frame numbers)
 
 
 def read_back(slots: list[tuple[float, bool]], grid: list[float], frames: list[int], white: list[int],
@@ -290,17 +291,13 @@ def _line(ok, why: str = "", **numbers) -> dict:
     return {"ok": ok, "why": why, **numbers}
 
 
-def display_line(raw: Path, limits: dict) -> dict:
+def display_line(check: Path) -> dict:
     """Windows' mode for the projector, as app-rig-control read it (its displays.reading: state, mode, expected, why)."""
-    path = display_path(raw)
+    path = display_path(check)
     try:
         found = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return _line(False, f"the projector's display mode was not read: app-rig-control writes it as {path.name}",
-                     state="unread", mode="")
-    age = (Path(raw).stat().st_mtime - path.stat().st_mtime) / 60
-    if age > limits["maxRecordingAgeMinutes"]:
-        return _line(False, f"the display mode was read for an earlier run: {age:.0f} min older than the raw rows",
                      state="unread", mode="")
     state, mode = str(found.get("state") or "unread"), str(found.get("mode") or "")
     why = "" if state == "ok" else str(found.get("why") or f"the projector's display is {state}")
@@ -404,19 +401,17 @@ def loop_lines(rec: Recording, edges: list[float], limits: dict) -> tuple[dict, 
                              latestMs=round(max(o[5] for o in good), 1))
 
 
-def judge(raw: Path, rig, limits: dict) -> dict:
+def judge(check: Path, rig, limits: dict) -> dict:
     """The four lines, each {ok, why, its numbers}: display, bonsai, photodiode, light; ok None where a line could not
     be measured because an earlier one has nothing to give it (no recording, the pattern not read back)."""
-    lines = {"display": display_line(raw, limits)}
+    lines = {"display": display_line(check)}
     if lines["display"]["state"] == "simulated":  # app-rig-control's Virtual Rig: no projector, Bonsai or photodiode
         return {key: _line(None, VIRTUAL, state="simulated") for key in KEYS}
-    path = recording_path(raw)
-    age = (Path(raw).stat().st_mtime - path.stat().st_mtime) / 60 if path.is_file() else None
-    if age is None or age > limits["maxRecordingAgeMinutes"]:
-        why = (f"no timing recording beside the raw rows ({path.name}): the workflow's ProjectorTiming wrote nothing"
-               if age is None else f"the timing recording is from an earlier run: {age:.0f} min older than the raw rows")
-        lines.update(bonsai=_line(False, why), photodiode=_line(None, "not measured: no recording of this run"),
-                     light=_line(None, "not measured: no recording of this run"))
+    path = recording_path(check)
+    if not path.is_file():
+        why = f"the timing was not recorded ({path.name}): the workflow's ProjectorTiming wrote nothing"
+        lines.update(bonsai=_line(False, why), photodiode=_line(None, "not measured: no recording of this check"),
+                     light=_line(None, "not measured: no recording of this check"))
         return lines
     rec = read(path)
     lines["bonsai"] = bonsai_line(rec, limits)

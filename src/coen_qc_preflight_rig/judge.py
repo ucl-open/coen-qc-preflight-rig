@@ -1,14 +1,16 @@
-"""Whether a rig passed: the workflow's raw measurements against config/thresholds.yml.
+"""Whether a rig passed: one check's measurements against config/thresholds.yml.
 
-The workflow writes one row per measurement, `device,measure,value,detail`: a device that failed to open
-writes `error` with the message; a Harp board `messages` and `seconds`; a camera `frames` and `seconds`;
-a microphone `buffers` and `seconds`, with a burst of its audio beside the raw file (`<raw stem>-<device>.wav`);
-a projector `frames` and `seconds`. No person is asked anything (Pip, 13 Dec 2026). A speaker array has no rows: the microphone's recording of its
-bursts beside the raw file (`<raw stem>-SpeakerArray.wav`) is its report, judged by `speakers`. Every device rig.yml
+Each check is a folder of its own (`<ChecksFolder>\\<Id>\\`, lib-coen-rigs' RunChecks), its files fixed by name. The
+lib writes `raw.csv`, one row per measurement, `device,measure,value,detail`: a device that failed to open writes
+`error` with the message; a Harp board `messages` and `seconds`; a camera `frames` and `seconds`; a microphone
+`buffers` and `seconds`, with a burst of its audio from the workflow (`<device>.wav`, Microphone-UltraMic.wav); a
+projector `frames` and `seconds`. No person is asked anything (Pip, 13 Dec 2026). A speaker array has no rows: the
+microphone's recording of its bursts (`SpeakerArray.wav`) is its report, judged by `speakers`. Every device rig.yml
 declares must report, and nothing else may: a missing or extra device fails the check, so a workflow that starts the
-wrong branches never passes. A projector is also held to its timing (`projector_timing`: the sync square
-read back through the photodiode) from the files beside the raw file, each layer its own line in its
-entry's `timing`: the photodiode seeing the square is what shows the picture reaches the screen.
+wrong branches never passes. A projector is also held to its timing (`projector_timing`: the sync square read back
+through the photodiode, `ProjectorTiming.csv`, and the display mode, `Display.json`), each layer its own line in its
+entry's `timing`: the photodiode seeing the square is what shows the picture reaches the screen. A file missing from
+the folder is not recorded: every file in it is the check's own, so none is held to an age.
 """
 
 import csv
@@ -69,14 +71,21 @@ def _free_running_hz(camera: PylonCamera, rig_dir: Path | None) -> float | None:
     return pfs.free_running_hz(plain, selected)
 
 
-def burst_path(raw: Path, device: str) -> Path:
-    """Where the workflow writes a microphone's burst: beside the raw rows (MicrophoneBurst in src\\dome.bonsai)."""
-    return Path(raw).with_name(f"{Path(raw).stem}-{device}.wav")
+RAW = "raw.csv"  # the lib's rows, written whole once the check is done
 
 
-def _microphone(device: Planned, measures: dict, limits: dict, raw: Path | None) -> str:
+def raw_path(check: Path) -> Path:
+    return Path(check) / RAW
+
+
+def burst_path(check: Path, device: str) -> Path:
+    """Where the workflow writes a microphone's burst: the check's `<device>.wav` (MicrophoneBurst in src\\dome.bonsai)."""
+    return Path(check) / f"{device}.wav"
+
+
+def _microphone(device: Planned, measures: dict, limits: dict, check: Path | None) -> str:
     """In order: its buffers arrived (a mic that cannot open, in use or at the wrong rate, stops the run at Start in
-    the lib's Microphone piece, naming it, so never reaches here), the burst is this run's, full length, 1 channel and
+    the lib's Microphone piece, naming it, so never reaches here), the burst is recorded, full length, 1 channel and
     16 bit, not silent, and holds the mic's own noise above 24 kHz. The WAV header's rate is rig.yml's (MicrophoneBurst
     maps it), so a capture through Windows' 48 kHz shared path (2 Dec 2026) is caught by the ultrasound alone."""
     settings = device.settings
@@ -85,14 +94,9 @@ def _microphone(device: Planned, measures: dict, limits: dict, raw: Path | None)
     rate = buffers / seconds if buffers and seconds else 0.0
     if rate < need:
         return f"{rate:.1f} buffers/s, {need:.1f} needed"
-    burst = burst_path(raw, device.name) if raw else None
+    burst = burst_path(check, device.name) if check else None
     if burst is None or not burst.is_file():
-        return "no burst recorded beside the raw rows"
-    # The raw rows close at the run's end, after the burst; a burst older than a run can last is a stale one left
-    # by an earlier run (MicrophoneBurst overwrites it only when buffers come).
-    age = (Path(raw).stat().st_mtime - burst.stat().st_mtime) / 60
-    if age > limits["maxBurstAgeMinutes"]:
-        return f"burst is from an earlier run: {age:.0f} min older than the raw rows, {limits['maxBurstAgeMinutes']} at most"
+        return "no burst recorded"
     try:
         b = microphone.read(burst)
     except (wave.Error, EOFError) as error:  # not PCM at all, such as a float WAV
@@ -114,9 +118,9 @@ def _microphone(device: Planned, measures: dict, limits: dict, raw: Path | None)
     return ""
 
 
-def speaker_path(raw: Path) -> Path:
+def speaker_path(check: Path) -> Path:
     """Where the workflow writes the microphone's recording of the speakers' bursts (SpeakerRecording in src\\dome.bonsai)."""
-    return Path(raw).with_name(f"{Path(raw).stem}-SpeakerArray.wav")
+    return Path(check) / "SpeakerArray.wav"
 
 
 # The microphone's error when Windows lists no capture device at all (lib-coen-rigs MicrophoneCapture.FindDevice): what a
@@ -125,7 +129,7 @@ NO_CAPTURE = "WASAPI lists no capture device"
 REMOTE_HINT = "; a Remote Desktop session takes the rig's audio, its microphone with it: end it and check again"
 
 
-def speaker_verdict(device: Planned, planned: list[Planned], rows: dict, limits: dict, raw: Path) -> tuple[str, dict]:
+def speaker_verdict(device: Planned, planned: list[Planned], rows: dict, limits: dict, check: Path) -> tuple[str, dict]:
     """("", what was heard) when the microphone heard every rig.yml speaker's burst, else why not, naming each silent
     speaker; never "silent" when there was no microphone to listen, which says why instead. What was heard: `heard`,
     the count, and `speakers`, each {speaker, channel, heard, aboveFloorDb} in rig.yml's order, with `offsetMs` and
@@ -139,13 +143,9 @@ def speaker_verdict(device: Planned, planned: list[Planned], rows: dict, limits:
     if error:
         said = error[1] or error[0] or "failed"
         return f"not heard: {mic.name} failed: {said}{REMOTE_HINT if NO_CAPTURE in said else ''}", {}
-    wav = speaker_path(raw)
+    wav = speaker_path(check)
     if not wav.is_file():
-        return f"no recording of the bursts beside the raw rows: {mic.name} recorded nothing from Go", {}
-    age = (Path(raw).stat().st_mtime - wav.stat().st_mtime) / 60
-    if age > limits["maxRecordingAgeMinutes"]:
-        return (f"the bursts' recording is from an earlier run: {age:.0f} min older than the raw rows, "
-                f"{limits['maxRecordingAgeMinutes']} at most"), {}
+        return f"the bursts were not recorded: {mic.name} recorded nothing in the check", {}
     try:
         b = microphone.read(wav)
     except (wave.Error, EOFError) as error:
@@ -176,10 +176,10 @@ def speaker_verdict(device: Planned, planned: list[Planned], rows: dict, limits:
     return why, found
 
 
-def device_verdict(device: Planned, measures: dict | None, limits: dict, rig: LabRig, raw: Path | None = None,
+def device_verdict(device: Planned, measures: dict | None, limits: dict, rig: LabRig, check: Path | None = None,
                    rig_dir: Path | None = None) -> str:
-    """"" when the device passed, else why not, as a sentence fragment. raw: the raw rows, beside a microphone's burst;
-    rig_dir: rig.yml's folder, against which a free-running camera's pfsPath resolves."""
+    """"" when the device passed, else why not, as a sentence fragment. check: the check's folder, holding a
+    microphone's burst; rig_dir: rig.yml's folder, against which a free-running camera's pfsPath resolves."""
     if not measures:
         return "did not report"
     if "error" in measures:
@@ -189,7 +189,7 @@ def device_verdict(device: Planned, measures: dict | None, limits: dict, rig: La
         rate = frames / seconds if frames and seconds else 0.0
         return "" if rate >= limits["minFrameRate"] else f"{rate:.1f} frames/s drawn, {limits['minFrameRate']} needed"
     if "minBufferFraction" in limits:
-        return _microphone(device, measures, limits, raw)
+        return _microphone(device, measures, limits, check)
     if "minMessages" in limits:
         n = _number(measures, "messages")
         return "" if n is not None and n >= limits["minMessages"] else f"{n or 0:g} messages, {limits['minMessages']} needed"
@@ -234,12 +234,13 @@ def check_commit(clone: Path) -> str:
     return done.stdout.strip() if done.returncode == 0 else ""
 
 
-def judge(rig_yml: Path, raw: Path, thresholds: Path, rig_name: str, commit: str, only: list[str] | None = None) -> dict:
-    """The pass record: what the app-rig-control gate reads. Dated by the raw file, when it was measured, so a
-    file left from an earlier run is never a fresh pass. only: a retest's devices (the workflow's Devices), the only
-    ones judged, so the others' absence fails nothing."""
+def judge(rig_yml: Path, check: Path, thresholds: Path, rig_name: str, commit: str, only: list[str] | None = None) -> dict:
+    """The pass record of one check's folder: what the app-rig-control gate reads. Dated by its raw.csv, when it was
+    measured; `checks` names the check (its folder's name, its Id). only: a retest's devices (the check's Devices), the
+    only ones judged, so the others' absence fails nothing."""
     rig = load(rig_yml)
     limits = yaml.safe_load(Path(thresholds).read_text(encoding="utf-8")) or {}
+    raw = raw_path(check)
     rows = read_raw(raw)
     planned = plan(rig)
     judged = planned
@@ -252,21 +253,22 @@ def judge(rig_yml: Path, raw: Path, thresholds: Path, rig_name: str, commit: str
     for device in judged:
         found = {}
         if device.kind == "speakerArray":  # heard by the microphone, its bursts' recording its report
-            why, found = speaker_verdict(device, planned, rows, limits.get(device.kind) or {}, raw)
+            why, found = speaker_verdict(device, planned, rows, limits.get(device.kind) or {}, check)
         else:
-            why = device_verdict(device, rows.get(device.name), limits.get(device.kind) or {}, rig, raw, Path(rig_yml).parent)
+            why = device_verdict(device, rows.get(device.name), limits.get(device.kind) or {}, rig, check, Path(rig_yml).parent)
         devices.append({"device": device.name, "ok": not why, "why": why, **found})
     for extra in sorted(set(rows) - {d.name for d in planned}):
         devices.append({"device": extra, "ok": False, "why": "checked, but rig.yml does not declare it"})
     for device, entry in zip(judged, devices):
         if device.kind == "projector":  # where its latency comes from, each layer its own line (Pip, 13 Dec 2026)
-            add_timing(entry, projector_timing.judge(raw, rig, limits["projectorTiming"]))
+            add_timing(entry, projector_timing.judge(check, rig, limits["projectorTiming"]))
     return {
         "rig": rig_name,
         "at": datetime.fromtimestamp(Path(raw).stat().st_mtime, timezone.utc).isoformat(timespec="seconds"),
         "passed": bool(devices) and all(d["ok"] for d in devices),
         "rigYmlSha256": hashlib.sha256(Path(rig_yml).read_bytes()).hexdigest(),
         "checkCommit": commit,
+        "checks": [Path(check).name],
         "devices": devices,
     }
 
@@ -277,9 +279,10 @@ class FullCheckNeeded(Exception):
 
 def retest(previous: Path, fresh: dict) -> dict:
     """The last record with the retested devices' entries replaced by the fresh ones (each with `retestedAt`, when
-    they were measured), `passed` recomputed, `retested` accumulating the names, and the full check's `at`,
-    `rigYmlSha256` and `checkCommit` kept, so a retest never extends the 18 h window (Pip, 14 Dec 2026). Refused
-    when the last record is missing or unreadable, or was made against another rig.yml or another check."""
+    they were measured), `passed` recomputed, `retested` accumulating the names, `checks` the retest's Id, and the
+    full check's `at`, `rigYmlSha256` and `checkCommit` kept, so a retest never extends the 18 h window (Pip, 14 Dec
+    2026). Refused when the last record is missing or unreadable, has no `checks` (made before checks had folders),
+    or was made against another rig.yml or another check."""
     try:
         last = json.loads(Path(previous).read_text(encoding="utf-8"))
         entries = list(last["devices"])
@@ -288,6 +291,8 @@ def retest(previous: Path, fresh: dict) -> dict:
         raise FullCheckNeeded(f"there is no earlier record ({previous})") from None
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise FullCheckNeeded(f"the earlier record does not read ({error})") from None
+    if not isinstance(last.get("checks"), list) or not last["checks"]:
+        raise FullCheckNeeded("the earlier record names no check it was judged from")
     if last.get("rigYmlSha256") != fresh["rigYmlSha256"]:
         raise FullCheckNeeded("rig.yml has changed since the last full check")
     if last.get("checkCommit") != fresh["checkCommit"]:
@@ -296,7 +301,9 @@ def retest(previous: Path, fresh: dict) -> dict:
     merged = [new.pop(d["device"], d) for d in entries] + list(new.values())
     retested = list(last.get("retested") or [])
     retested += [d["device"] for d in fresh["devices"] if d["device"] not in retested]
-    return {**last, "passed": bool(merged) and all(d["ok"] for d in merged), "devices": merged, "retested": retested}
+    checks = list(last["checks"]) + [c for c in fresh["checks"] if c not in last["checks"]]
+    return {**last, "passed": bool(merged) and all(d["ok"] for d in merged), "devices": merged, "retested": retested,
+            "checks": checks}
 
 
 def write(record: dict, out: Path) -> None:

@@ -1,5 +1,4 @@
 ﻿using System;
-using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
 using System.IO;
@@ -9,12 +8,9 @@ using System.Reactive.Linq;
 using System.Text;
 using Bonsai;
 using Bonsai.Harp;
-using CoenRigs.Devices;
-using CoenRigs.Rigs;
 
 // What only the preflight does, beside the lab's pieces (the rig list) and its check (CoenRigs.Devices PreflightChecks):
-// never a device opened here (Pip, 16 Nov 2026): the speakers' test sounds counted, and the projector's timing
-// recorded (the sync square's pattern sent into lib-coen-rigs' SyncSquare, and its frame rows and the photodiode's events written). C# 5: no interpolation, no ?. and no property initialisers. Bonsai measures: nothing here judges a device; coen_qc_preflight_rig.judge does.
+// never a device opened here (Pip, 16 Nov 2026): the projector's timing recorded (the sync square's pattern sent into lib-coen-rigs' SyncSquare, and its frame rows and the photodiode's events written). C# 5: no interpolation, no ?. and no property initialisers. Bonsai measures: nothing here judges a device; coen_qc_preflight_rig.judge does.
 
 static class Preflight
 {
@@ -22,83 +18,18 @@ static class Preflight
 }
 
 /// <summary>
-/// The speakers' bursts sent, for the live devices metric (whether each was heard is the judge's, from the microphone's
-/// recording; Pip, 13 Dec 2026): each sound the mixer is sent (SpeakerMixer's MixerStimulusSounds, past its
-/// CheckMixerStarted, on its way to AppendBuffer) counted for every rig.yml speaker whose channel carries sound in it,
-/// one line on stderr each. Gives the counts at once with every speaker at 0, then after each sound; into
-/// PreflightChecks' SpeakerSounds.
-/// </summary>
-[Combinator]
-[WorkflowElementCategory(ElementCategory.Combinator)]
-[Description("Counts the sounds sent to the mixer for each rig.yml speaker, by the channels that carry sound; one stderr line each. Inputs: the mixer's sounds, RigConfigs.")]
-public class CountSpeakerSounds
-{
-    /// <summary>The counts, at once with every speaker at 0, then after each sound with sound on a speaker's channel.</summary>
-    public IObservable<SpeakerSounds> Process(IObservable<OpenCV.Net.Mat> sounds, IObservable<LabRig> rig)
-    {
-        return Observable.Create<SpeakerSounds>(observer =>
-        {
-            var gate = new object();
-            string[] names = null;
-            int[] channels = null, counts = null;
-            var listed = rig.Take(1).Subscribe(r =>
-            {
-                var speakers = r.SpeakerArray == null || r.SpeakerArray.Speakers == null ? new Dictionary<string, Speaker>() : r.SpeakerArray.Speakers;
-                SpeakerSounds first;
-                lock (gate)
-                {
-                    names = speakers.Keys.ToArray();
-                    channels = speakers.Values.Select(s => s == null ? -1 : s.Channel).ToArray();
-                    counts = new int[names.Length];
-                    first = Snapshot(names, counts);
-                }
-                observer.OnNext(first);
-            }, observer.OnError);
-            var heard = sounds.Subscribe(sound =>
-            {
-                SpeakerSounds now;
-                lock (gate)
-                {
-                    if (names == null || sound == null) return;
-                    var any = false;
-                    for (var i = 0; i < names.Length; i++)
-                    {
-                        if (channels[i] < 0 || channels[i] >= sound.Rows) continue;
-                        using (var row = sound.GetRow(channels[i]))
-                        {
-                            if (OpenCV.Net.CV.CountNonZero(row) == 0) continue;
-                        }
-                        counts[i]++;
-                        any = true;
-                        Console.Error.WriteLine("preflight: SpeakerArray " + names[i] + " test sound " + counts[i].ToString(Preflight.Invariant) + " sent to the mixer");
-                    }
-                    if (!any) return;
-                    now = Snapshot(names, counts);
-                }
-                observer.OnNext(now);
-            }, observer.OnError);
-            return new CompositeDisposable(listed, heard);
-        });
-    }
-
-    static SpeakerSounds Snapshot(string[] names, int[] counts)
-    {
-        return new SpeakerSounds { Names = (string[])names.Clone(), Counts = (int[])counts.Clone() };
-    }
-}
-
-/// <summary>
 /// The sync square's colour on each frame for the projector's closed loop (coen_qc_preflight_rig.projector_timing;
-/// Pip, 13 Dec 2026): from the first Go, whether the square is white on each frame the render loop draws, for
+/// Pip, 13 Dec 2026): from each check of the projector (CheckStarted), whether the square is white on each frame the render loop draws, for
 /// lib-coen-rigs' SyncSquare (ProjectorDisplay draws the square): white for LeadFrames (the judge learns the light's pulses from them), then one bit of a
 /// 9-bit m-sequence a frame for CodeFrames (Pattern; 511 is the whole sequence, 2.1 s at 240 Hz), then white for
-/// TailFrames, after which nothing, and it never completes: a multicast passes its source's completion to the
+/// TailFrames, after which nothing until the next check, which starts the pattern again (one check at a time: a new
+/// one ends the last's), and it never completes: a multicast passes its source's completion to the
 /// subject, which would end SyncSquare. A bit a frame, never runs or a rhythm: a 120 Hz light cycle samples a 240 Hz
 /// picture once or a few times a cycle, and only a pattern with no rhythm reads back unambiguously at any phase.
 /// </summary>
 [Combinator]
 [WorkflowElementCategory(ElementCategory.Combinator)]
-[Description("The sync square's colour on each frame from Go: white for LeadFrames, an m-sequence bit a frame for CodeFrames, white for TailFrames. Inputs: the frames (DrawStimuli), Go. Gives white, true, or black, false, and never completes.")]
+[Description("The sync square's colour on each frame from each check: white for LeadFrames, an m-sequence bit a frame for CodeFrames, white for TailFrames. Inputs: the frames (DrawStimuli), the projector's checks. Gives white, true, or black, false, and never completes.")]
 public class ProjectorCode
 {
     public ProjectorCode()
@@ -133,9 +64,9 @@ public class ProjectorCode
         return bits;
     }
 
-    public IObservable<bool> Process<TSource, TGo>(IObservable<TSource> frames, IObservable<TGo> go)
+    public IObservable<bool> Process<TSource, TCheck>(IObservable<TSource> frames, IObservable<TCheck> checks)
     {
-        return go.Take(1).SelectMany(_ =>
+        return checks.Select(_ =>
         {
             var bits = Pattern(CodeFrames);
             var lead = LeadFrames;
@@ -144,7 +75,7 @@ public class ProjectorCode
                 var code = k - lead;
                 return code < 0 || code >= bits.Length || bits[code];
             });
-        }).Concat(Observable.Never<bool>());
+        }).Switch().Concat(Observable.Never<bool>());
     }
 }
 
@@ -166,7 +97,7 @@ public class WriteProjectorTiming
         RecordSeconds = 3.5;
     }
 
-    [Description("The file the rows are written to, replaced: beside RawFile, <RawFile stem>-ProjectorTiming.csv.")]
+    [Description("The file the rows are written to, replaced: the check's ProjectorTiming.csv.")]
     public string FileName { get; set; }
 
     [Description("Seconds of rows from the first frame: the pattern's frames at 240 Hz (3.1 s) and its light after.")]
@@ -233,5 +164,20 @@ public class WriteProjectorTiming
                 }
             }));
         });
+    }
+}
+
+/// <summary>
+/// The source's items from subscription for as long as the first duration given, then completes: a check's recording
+/// whose length the workflow works out at Start (the speakers' slots from rig.yml's speaker count).
+/// </summary>
+[Combinator]
+[WorkflowElementCategory(ElementCategory.Combinator)]
+[Description("The source's items for the first duration given (Source2), from subscription; then completes.")]
+public class TakeFor
+{
+    public IObservable<TSource> Process<TSource>(IObservable<TSource> source, IObservable<TimeSpan> duration)
+    {
+        return duration.Take(1).SelectMany(d => source.TakeUntil(Observable.Timer(d)));
     }
 }

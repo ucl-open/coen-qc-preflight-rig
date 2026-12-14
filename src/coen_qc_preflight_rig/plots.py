@@ -1,5 +1,6 @@
-"""What the judge decided from, drawn: one PNG per judged device that has a recording (Pip, 14 Dec 2026), written beside
-the record as `<record stem>-<device>.png` and named in its entry's `plot`, for app-rig-control's Preflight page. The
+"""What the judge decided from, drawn: one PNG per judged device that has a recording (Pip, 14 Dec 2026), written into
+the check's folder as `<device>.png` and named in its entry's `plot` as `checks/<Id>/<device>.png`, the path from the
+record's folder (the checks folder sits beside it), for app-rig-control's Preflight page. The
 microphone's burst (waveform, spectrogram, the ultrasound band), the speakers' recording (each slot's burst window,
 heard or not, its level over the room's) and the projector's timing (the square drawn, the light read back, frames lit
 while drawn black). A plot that cannot be drawn is said on stderr and leaves its entry without `plot`: the verdict
@@ -22,8 +23,13 @@ BACK, PANEL, TEXT, GRID = "#1e1f22", "#2b2d31", "#dcdcdc", "#44474d"
 PASS, FAIL, LINE, MARK = "#4caf50", "#e05252", "#7aa7e0", "#e0b252"
 
 
-def path_for(out: Path, device: str) -> Path:
-    return Path(out).with_name(f"{Path(out).stem}-{device}.png")
+def path_for(check: Path, device: str) -> Path:
+    return Path(check) / f"{device}.png"
+
+
+def plot_name(check: Path, device: str) -> str:
+    """An entry's `plot`: the PNG from the record's folder, which holds checks\\<Id>\\."""
+    return f"checks/{Path(check).name}/{device}.png"
 
 
 def _figure(rows: int):
@@ -47,8 +53,8 @@ def _title(fig, entry: dict, name: str) -> None:
         fig.text(0.01, 0.905, entry["why"][:160], color=TEXT, fontsize=8, ha="left")
 
 
-def microphone_plot(entry: dict, raw: Path, limits: dict):
-    burst = judge.burst_path(raw, entry["device"])
+def microphone_plot(entry: dict, check: Path, limits: dict):
+    burst = judge.burst_path(check, entry["device"])
     if not burst.is_file():
         return None
     b = microphone.read(burst)
@@ -69,12 +75,12 @@ def microphone_plot(entry: dict, raw: Path, limits: dict):
         spec_ax.axhline(f, color=MARK, linewidth=1, linestyle="--")
     spec_ax.set_xlim(0, microphone.BURST_SECONDS)
     spec_ax.set_ylabel("Frequency (Hz)", fontsize=8)
-    spec_ax.set_xlabel("Time From Go (s)", fontsize=8)
+    spec_ax.set_xlabel("Time From the Check's Start (s)", fontsize=8)
     return fig
 
 
-def speaker_plot(entry: dict, raw: Path, limits: dict):
-    wav = judge.speaker_path(raw)
+def speaker_plot(entry: dict, check: Path, limits: dict):
+    wav = judge.speaker_path(check)
     if not wav.is_file():
         return None
     b = microphone.read(wav)
@@ -83,7 +89,7 @@ def speaker_plot(entry: dict, raw: Path, limits: dict):
     fig, (ax,) = _figure(1)
     t = np.arange(env.size) * speakers.FRAME_MS / 1000
     ax.plot(t, 10 * np.log10(env + 1e-12), color=LINE, linewidth=0.6)
-    ax.set_xlabel("Time From Go (s)", fontsize=8)
+    ax.set_xlabel("Time From the Check's Start (s)", fontsize=8)
     ax.set_ylabel(f"{band[0] / 1000:g}-{band[1] / 1000:g} kHz Level (dB)", fontsize=8)
     if "floorDb" in entry:
         ax.axhline(entry["floorDb"], color=GRID, linewidth=1, linestyle="--", label="Room Floor")
@@ -102,8 +108,8 @@ def speaker_plot(entry: dict, raw: Path, limits: dict):
     return fig
 
 
-def projector_plot(entry: dict, raw: Path, rig) -> object:
-    path = projector_timing.recording_path(raw)
+def projector_plot(entry: dict, check: Path, rig) -> object:
+    path = projector_timing.recording_path(check)
     if not path.is_file():
         return None
     rec = projector_timing.read(path)
@@ -139,30 +145,30 @@ def projector_plot(entry: dict, raw: Path, rig) -> object:
     return fig
 
 
-def draw(record: dict, rig_yml: Path, raw: Path, thresholds: Path, out: Path) -> None:
-    """Each of the record's entries with a recording gets its PNG beside `out` and `plot`, the PNG's file name."""
+def draw(record: dict, rig_yml: Path, check: Path, thresholds: Path) -> None:
+    """Each of the record's entries with a recording gets its PNG in the check's folder and `plot`, its path from the
+    record's folder."""
     limits = yaml.safe_load(Path(thresholds).read_text(encoding="utf-8")) or {}
     rig = load(rig_yml)
     for entry in record["devices"]:
         name = entry["device"]
         try:
             if name.startswith("Microphone-"):
-                fig = microphone_plot(entry, raw, limits["microphone"])
+                fig = microphone_plot(entry, check, limits["microphone"])
             elif name == "SpeakerArray":
-                fig = speaker_plot(entry, raw, limits["speakerArray"])
+                fig = speaker_plot(entry, check, limits["speakerArray"])
             elif name == "Projector":
-                fig = projector_plot(entry, raw, rig)
+                fig = projector_plot(entry, check, rig)
             else:
                 continue
             if fig is None:
                 continue
             _title(fig, entry, name)
             fig.tight_layout(rect=(0, 0, 1, 0.9))
-            png = path_for(out, name)
-            png.parent.mkdir(parents=True, exist_ok=True)
+            png = path_for(check, name)
             fig.savefig(png, facecolor=BACK)
             plt.close(fig)
-            entry["plot"] = png.name
+            entry["plot"] = plot_name(check, name)
         except Exception as error:  # a plot never blocks the record: its entry stands without one
             plt.close("all")
             print(f"preflight: no plot for {name}: {error}", file=sys.stderr)
