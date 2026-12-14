@@ -10,7 +10,7 @@ a black one none), so a light cycle of 120 Hz samples the picture at its pulses'
 one 240 Hz frame in two, always of the same parity; with pulses in both halves of the cycle it sees every frame. A
 pattern held for runs of frames, or flipped every frame in a fixed rhythm, aliases against that sampling (every 2nd
 frame flipped looks steady to a 1-pulse dome). So the pattern is a pseudo-random bit per frame (an m-sequence,
-ProjectorCode in src\\Extensions\\Preflight.cs): at the right delay every sample matches its frame, a frame off
+ProjectorCode in src\\TaskLogic\\Preflight.cs): at the right delay every sample matches its frame, a frame off
 either way matches about half, and a frame lost or shown twice on the way to the screen shifts every later frame by
 one, so the samples after it match about half. Read with one pulse a cycle it proves no frame missing or doubled
 (either flips the parity seen); a projector that shows only every other frame of a 240 Hz input is seen only with
