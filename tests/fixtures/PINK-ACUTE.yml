@@ -61,27 +61,28 @@ ledArena:
     camera: Camera-Overhead
     tracking: { threshold: 60, mouseIsDark: true, minAreaPixels: 200 }
     tileMapping: { threshold: 128, settleFrames: 5 }
+    # Numbered left to right, row by row, as the camera sees the floor; the strip runs back along every second row.
     tiles:
       tile01: { firstLed: 0, ledCount: 16, xCm: 5, yCm: 5 }
       tile02: { firstLed: 16, ledCount: 16, xCm: 15, yCm: 5 }
       tile03: { firstLed: 32, ledCount: 16, xCm: 25, yCm: 5 }
       tile04: { firstLed: 48, ledCount: 16, xCm: 35, yCm: 5 }
       tile05: { firstLed: 64, ledCount: 16, xCm: 45, yCm: 5 }
-      tile06: { firstLed: 80, ledCount: 16, xCm: 45, yCm: 15 }
-      tile07: { firstLed: 96, ledCount: 16, xCm: 35, yCm: 15 }
+      tile06: { firstLed: 144, ledCount: 16, xCm: 5, yCm: 15 }
+      tile07: { firstLed: 128, ledCount: 16, xCm: 15, yCm: 15 }
       tile08: { firstLed: 112, ledCount: 16, xCm: 25, yCm: 15 }
-      tile09: { firstLed: 128, ledCount: 16, xCm: 15, yCm: 15 }
-      tile10: { firstLed: 144, ledCount: 16, xCm: 5, yCm: 15 }
+      tile09: { firstLed: 96, ledCount: 16, xCm: 35, yCm: 15 }
+      tile10: { firstLed: 80, ledCount: 16, xCm: 45, yCm: 15 }
       tile11: { firstLed: 160, ledCount: 16, xCm: 5, yCm: 25 }
       tile12: { firstLed: 176, ledCount: 16, xCm: 15, yCm: 25 }
       tile13: { firstLed: 192, ledCount: 16, xCm: 25, yCm: 25 }
       tile14: { firstLed: 208, ledCount: 16, xCm: 35, yCm: 25 }
       tile15: { firstLed: 224, ledCount: 16, xCm: 45, yCm: 25 }
-      tile16: { firstLed: 240, ledCount: 16, xCm: 45, yCm: 35 }
-      tile17: { firstLed: 256, ledCount: 16, xCm: 35, yCm: 35 }
+      tile16: { firstLed: 304, ledCount: 16, xCm: 5, yCm: 35 }
+      tile17: { firstLed: 288, ledCount: 16, xCm: 15, yCm: 35 }
       tile18: { firstLed: 272, ledCount: 16, xCm: 25, yCm: 35 }
-      tile19: { firstLed: 288, ledCount: 16, xCm: 15, yCm: 35 }
-      tile20: { firstLed: 304, ledCount: 16, xCm: 5, yCm: 35 }
+      tile19: { firstLed: 256, ledCount: 16, xCm: 35, yCm: 35 }
+      tile20: { firstLed: 240, ledCount: 16, xCm: 45, yCm: 35 }
       tile21: { firstLed: 320, ledCount: 16, xCm: 5, yCm: 45 }
       tile22: { firstLed: 336, ledCount: 16, xCm: 15, yCm: 45 }
       tile23: { firstLed: 352, ledCount: 16, xCm: 25, yCm: 45 }

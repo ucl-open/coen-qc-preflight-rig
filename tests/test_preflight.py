@@ -208,7 +208,7 @@ def test_each_dark_tile_is_named(tmp_path):
 
 def test_two_tiles_at_one_place_are_named(tmp_path):
     # tile10 seen where tile09 is (two tiles' LEDs swapped onto one place, or one tile's light reaching the next).
-    record = _arena(tmp_path, GOOD_ARENA, places={"tile10": (153, 152)})
+    record = _arena(tmp_path, GOOD_ARENA, places={"tile10": (353, 152)})
     assert _arena_why(record) == {"LedArena-Main": "tile09 and tile10 at one place (3.6 pixels apart)"}
 
 
