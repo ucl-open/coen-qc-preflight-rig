@@ -12,6 +12,7 @@ _FIELDS = {
     "licketySplit": "lickety_split",
     "camera": "camera",
     "microphone": "microphone",  # a preflight kind from CoenRigs.Devices (lib-coen-rigs PR #36)
+    "ledArena": "led_arena",  # a preflight kind with no count (lib-coen-rigs PREFLIGHT_NOT_COUNTED): its tiles lit for its camera
     "speakerArray": "speaker_array",
     "projector": "projector",
 }

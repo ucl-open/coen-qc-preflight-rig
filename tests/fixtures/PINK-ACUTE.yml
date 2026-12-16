@@ -2,7 +2,7 @@
 # PINK-ACUTE, the open LED arena, in the lab rig model (lib-coen-rigs coen_rigs.rigs.lab_rig, laid out as its
 # rig-template.yml's arena parts). Ports and serials are invented for the tests. The arena drives timestampGeneratorGen3:
 # main:, behaviorBoard: main: with its two reward valves, licketySplit: left: and right:, camera: overhead: and
-# ledArena: main: (LedArena-Main, no counted device: its Ready stage is its check).
+# ledArena: main: (LedArena-Main, no counted device: its tiles are the LedArenaTiles part's).
 rootPath: C:\Coen-Lab-Local\Acquired-Data
 rigId: A1                 # app-rig-control's session numbering (A for the arena)
 
