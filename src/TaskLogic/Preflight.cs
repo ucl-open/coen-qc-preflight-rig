@@ -6,7 +6,6 @@ using System.IO;
 using System.Linq;
 using System.Reactive.Disposables;
 using System.Reactive.Linq;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using Bonsai;
@@ -412,8 +411,9 @@ public class TileCheckStep
 /// mapper lights the tiles (coen-av-arena TileMapping): every tile off, then each tile in rig.yml's order lit white, then
 /// off, each state measured on the SettleFrames-th frame after it is sent; done after the last tile's off is measured.
 /// So 2 x tiles + 1 states, (2 x tiles + 1) x SettleFrames + 1 frames: 25 tiles at 5 frames each is 256 frames, 5.1 s at
-/// 50 frames a second. It measures only (Bonsai measures): each frame's mean level, its pixels above Threshold with their
-/// centroid and bounding box, and on a lit frame the pixels an earlier tile already had.
+/// 50 frames a second. It measures only (Bonsai measures), with lib-coen-rigs' LitRegion: each frame's mean level, its
+/// pixels above Threshold with their centroid and bounding box, and on a lit frame the pixels an earlier tile already had
+/// (LitLabels).
 /// </summary>
 public class TileCheck
 {
@@ -423,7 +423,7 @@ public class TileCheck
     readonly string[] tiles;
     readonly int threshold;
     readonly int settleFrames;
-    int[] labels;       // each pixel's first lit tile, 1-based; 0 for none
+    LitLabels labels;   // each pixel's first lit tile, 1-based; 0 for none
     int width, height;
     int next;           // the tile lit, or to light next
     bool lit;
@@ -464,7 +464,7 @@ public class TileCheck
             started = true;
             this.width = width;
             this.height = height;
-            labels = new int[width * height];
+            labels = new LitLabels(width, height);
             sentAt = harpTime;
             return new TileCheckStep { Light = string.Empty };
         }
@@ -496,32 +496,8 @@ public class TileCheck
 
     TileCheckRow Measure(byte[] gray, int stride, double harpTime, long frameId)
     {
-        long sum = 0, sumX = 0, sumY = 0;
-        int count = 0, left = -1, top = -1, right = -1, bottom = -1;
-        var overlaps = new int[tiles.Length + 1];
-        var label = lit ? next + 1 : 0;
-        for (int y = 0; y < height; y++)
-        {
-            for (int x = 0; x < width; x++)
-            {
-                int level = gray[y * stride + x];
-                sum += level;
-                if (level <= threshold) continue;
-                count++;
-                sumX += x;
-                sumY += y;
-                if (left < 0 || x < left) left = x;
-                if (right < x) right = x;
-                if (top < 0) top = y;
-                bottom = y;
-                if (label == 0) continue;
-                var at = y * width + x;
-                if (labels[at] == 0) labels[at] = label;
-                else overlaps[labels[at]]++;
-            }
-        }
-        var first = 0;
-        for (int k = 1; k < overlaps.Length; k++) if (overlaps[k] > overlaps[first]) first = k;
+        var region = LitRegion.Above(gray, width, height, stride, threshold);
+        var overlap = lit ? labels.Add(region, next + 1) : null;
         return new TileCheckRow
         {
             State = lit ? "lit" : "off",
@@ -531,39 +507,18 @@ public class TileCheck
             FrameId = frameId,
             Width = width,
             Height = height,
-            MeanLevel = (double)sum / (width * height),
-            PixelsAbove = count,
-            CentroidX = count > 0 ? (double)sumX / count : double.NaN,
-            CentroidY = count > 0 ? (double)sumY / count : double.NaN,
-            Left = left,
-            Top = top,
-            Right = right,
-            Bottom = bottom,
-            OverlapPixels = lit ? overlaps.Sum() : -1,
-            OverlapTile = lit && first > 0 ? tiles[first - 1] : string.Empty,
+            MeanLevel = region.MeanLevel,
+            PixelsAbove = region.PixelCount,
+            CentroidX = region.CentroidX,
+            CentroidY = region.CentroidY,
+            Left = region.Left,
+            Top = region.Top,
+            Right = region.Right,
+            Bottom = region.Bottom,
+            OverlapPixels = lit ? overlap.Pixels : -1,
+            OverlapTile = lit && overlap.MostLabel > 0 ? tiles[overlap.MostLabel - 1] : string.Empty,
             Detail = string.Empty,
         };
-    }
-
-    /// <summary>The image's grey pixels, <paramref name="stride"/> bytes a row; an 8-bit grey or BGR image only.</summary>
-    public static byte[] Gray(IplImage image, out int width, out int height, out int stride)
-    {
-        if (image == null) throw new ArgumentNullException("image");
-        if (image.Depth != IplDepth.U8 || (image.Channels != 1 && image.Channels != 3))
-            throw new InvalidOperationException("the camera's frames are " + image.Depth + " with " + image.Channels + " channels, and the tile check reads 8-bit grey or BGR");
-        var gray = image;
-        if (image.Channels == 3)
-        {
-            gray = new IplImage(image.Size, IplDepth.U8, 1);
-            CV.CvtColor(image, gray, ColorConversion.Bgr2Gray);
-        }
-        width = gray.Width;
-        height = gray.Height;
-        stride = gray.WidthStep;
-        var pixels = new byte[stride * height];
-        Marshal.Copy(gray.ImageData, pixels, 0, pixels.Length);
-        if (!ReferenceEquals(gray, image)) gray.Dispose();
-        return pixels;
     }
 }
 
@@ -673,7 +628,7 @@ public class CheckTiles
                     try
                     {
                         int width, height, stride;
-                        var gray = TileCheck.Gray(frame.Item1, out width, out height, out stride);
+                        var gray = LitRegion.Gray(frame.Item1, out width, out height, out stride);
                         step = core.Step(gray, width, height, stride, frame.Item2, frame.Item3);
                         if (step.Row != null) writer.WriteLine(step.Row.ToCsv());
                     }

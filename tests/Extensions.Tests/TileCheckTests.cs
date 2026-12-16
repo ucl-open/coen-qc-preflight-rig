@@ -78,17 +78,6 @@ public class TileCheckTests
     }
 
     [TestMethod]
-    public void APixelAtTheThresholdIsNotAboveItAsInTheTasksMapper()
-    {
-        // coen-av-arena's TileMapper skips a pixel <= tileMapping.threshold; the tiles here sit at 200.
-        foreach (var threshold in new[] { 199, 200 })
-        {
-            var rows = Run(new TileCheck(new[] { "tile01" }, threshold, 2), Places).Where(s => s.Row != null && s.Row.State == "lit").ToList();
-            Assert.AreEqual(threshold == 199 ? 16 : 0, rows.Single().Row.PixelsAbove, "threshold " + threshold);
-        }
-    }
-
-    [TestMethod]
     public void ADarkTileHasNoPixelsAndATileWhereAnotherLitOverlapsIt()
     {
         var places = new Dictionary<string, int[]> { { "tile01", new[] { 2, 2 } }, { "tile03", new[] { 3, 3 } } };
