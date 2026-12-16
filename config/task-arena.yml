@@ -1,0 +1,3 @@
+# The open LED arena's preflight (src\arena.bonsai): app-rig-control launches it, with this file, on a machine whose
+# profile is rig-arena (calibrations.toml [[preflight.by_profile]]); CoenRigs.Devices PreflightChecks reads it at each check (RunChecks).
+countSeconds: 5  # the devices counted this long in each check, all at once
