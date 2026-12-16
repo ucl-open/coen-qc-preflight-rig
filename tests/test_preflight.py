@@ -19,6 +19,7 @@ DOME = ["BehaviorBoard-Main", "TimestampGeneratorGen3-Main", "StepperDriver-A", 
         "SpeakerArray", "Projector"]
 DOMES = ["GREEN-DOME-1", "GREEN-DOME-2", "BLUE-OPTO-1", "BLUE-OPTO-2"]
 BBOXES = ["BBOX-1"]  # BBOX-2's still has CHANGE-ME for its board and camera
+ARENAS = ["PINK-ACUTE"]  # invented ports and serials: the arena's rig.yml is not on the share yet
 ZAPIT_DOME = DOME[:9] + ["Camera-Zapit"] + DOME[9:]  # BLUE-OPTO-2: its camera: zapit: entry is one more camera
 
 
@@ -27,7 +28,7 @@ def test_a_dome_plans_every_device(name):
     assert [d.name for d in plan.plan(rig.load(FIXTURES / f"{name}.yml"))] == (ZAPIT_DOME if name == "BLUE-OPTO-2" else DOME)
 
 
-@pytest.mark.parametrize("name", DOMES + BBOXES)
+@pytest.mark.parametrize("name", DOMES + BBOXES + ARENAS)
 def test_a_fixture_is_a_valid_lab_rig(name):
     from coen_rigs.rigs.lab_rig import LabRig
 
@@ -118,6 +119,42 @@ def test_a_device_rig_yml_does_not_declare_fails(tmp_path):
     record = _judge(tmp_path, GOOD_BBOX + [("StepperDriver-A", "messages", "5", "")])
     assert not record["passed"]
     assert record["devices"][-1]["why"] == "checked, but rig.yml does not declare it"
+
+
+ARENA = ["BehaviorBoard-Main", "TimestampGeneratorGen3-Main", "LicketySplit-Left", "LicketySplit-Right", "Camera-Overhead"]
+GOOD_ARENA = [(d, m, v, "") for d in ARENA[:4] for m, v in (("messages", "120"), ("seconds", "5"))] + \
+             [("Camera-Overhead", "frames", "250", ""), ("Camera-Overhead", "seconds", "5", "")]
+
+
+def _arena(tmp_path, rows):
+    return judge.judge(FIXTURES / "PINK-ACUTE.yml", _raw(tmp_path, rows), THRESHOLDS, "PINK-ACUTE", "abc")
+
+
+def test_the_arena_plans_its_counted_devices_and_not_its_led_arena():
+    # The LED arena (ledArena: main:) is no preflight kind: its Arduino sends only when commanded, so LedArena-Main's
+    # Ready stage at Start is its check and it has no row (lib-coen-rigs PREFLIGHT_DEVICE_KINDS).
+    loaded = rig.load(FIXTURES / "PINK-ACUTE.yml")
+    assert loaded.led_arena
+    assert [d.name for d in plan.plan(loaded)] == ARENA
+
+
+def test_an_arena_that_works_passes(tmp_path):
+    record = _arena(tmp_path, GOOD_ARENA)
+    assert record["passed"], record
+    assert [d["device"] for d in record["devices"]] == ARENA
+
+
+def test_an_arena_lick_detector_that_did_not_report_fails(tmp_path):
+    rows = [r for r in GOOD_ARENA if r[0] != "LicketySplit-Right"]
+    record = _arena(tmp_path, rows)
+    assert not record["passed"]
+    assert {d["device"]: d.get("why") for d in record["devices"] if not d["ok"]} == {"LicketySplit-Right": "did not report"}
+
+
+def test_an_arena_led_arena_row_is_refused_as_undeclared(tmp_path):
+    record = _arena(tmp_path, GOOD_ARENA + [("LedArena-Main", "messages", "5", "")])
+    assert not record["passed"]
+    assert record["devices"][-1] == {"device": "LedArena-Main", "ok": False, "why": "checked, but rig.yml does not declare it"}
 
 
 PROJECTED = [("frames", "300"), ("seconds", "5")]

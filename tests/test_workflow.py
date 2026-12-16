@@ -1,5 +1,6 @@
 """Each rig kind's preflight against the lab's rules for a workflow's hardware (coen_rigs.rigs.workflow_lint): the domes'
-(src\\dome.bonsai, DomeHardware) and the behaviour boxes' (src\\bbox.bonsai, BBoxHardware), each its rig list, the lab's
+(src\\dome.bonsai, DomeHardware), the behaviour boxes' (src\\bbox.bonsai, BBoxHardware) and the open LED arena's
+(src\\arena.bonsai, ArenaHardware), each its rig list, the lab's
 check (CoenRigs.Devices PreflightChecks) and its task file, never a device opened by hand (Pip, 16 Nov 2026)."""
 
 import re
@@ -14,10 +15,12 @@ ROOT = Path(__file__).parents[1]
 W, XSI = lint.W, lint.XSI
 DOME = ["TimestampGeneratorGen3-Main", "BehaviorBoard-Main", "LicketySplit-Left", "LicketySplit-Right",
         "StepperDriver-A", "StepperDriver-B", "Camera-Face", "Camera-Pupil", "Camera-Body"]
+ARENA = ["TimestampGeneratorGen3-Main", "BehaviorBoard-Main", "LicketySplit-Left", "LicketySplit-Right", "Camera-Overhead", "LedArena-Main"]
 # Each workflow: its rig list, the devices it drives, its task file.
 KINDS = {
     "dome.bonsai": ("DomeHardware", DOME, "task-dome.yml"),
     "bbox.bonsai": ("BBoxHardware", ["BehaviorBoard-Main", "Camera-Overhead"], "task-bbox.yml"),
+    "arena.bonsai": ("ArenaHardware", ARENA, "task-arena.yml"),
 }
 # The rig lists and their taps as include paths, written whole so the move to lib-coen-rigs moves them by its table.
 RIG_LIST_PATHS = {
@@ -25,6 +28,8 @@ RIG_LIST_PATHS = {
     "DomeHardwareTaps": "CoenRigs.Blocks:DomeHardwareTaps.bonsai",
     "BBoxHardware": "CoenRigs.Blocks:BBoxHardware.bonsai",
     "BBoxHardwareTaps": "CoenRigs.Blocks:BBoxHardwareTaps.bonsai",
+    "ArenaHardware": "CoenRigs.Blocks:ArenaHardware.bonsai",
+    "ArenaHardwareTaps": "CoenRigs.Blocks:ArenaHardwareTaps.bonsai",
 }
 
 
@@ -47,7 +52,7 @@ def test_no_device_is_opened_by_hand(wf):
 
 
 def test_every_device_is_counted_by_the_rig_list_s_taps(wf):
-    # The rig list's taps include (DomeHardwareTaps, BBoxHardwareTaps) taps each piece's data, and the dome's
+    # The rig list's taps include (DomeHardwareTaps, BBoxHardwareTaps, ArenaHardwareTaps) taps each piece's data, and the dome's
     # projector frames, into DeviceTicks.
     assert lint.preflight_tap_problems(wf) == []
     assert f'Path="{RIG_LIST_PATHS[KINDS[wf.file][0] + "Taps"]}"' in wf.text
@@ -269,8 +274,9 @@ def test_the_dome_opens_the_zapit_camera_with_lib_s_zapit_camera_view():
     assert not [n for n in wf.root.iter(W + "Expression") if (n.findtext(W + "Name") or "").startswith(("Camera-Zapit", "Zapit"))]
 
 
-def test_the_box_has_no_zapit_camera():
-    assert ZAPIT_CAMERA_VIEW not in lint.Workflow(ROOT, "bbox.bonsai").text
+@pytest.mark.parametrize("name", ["bbox.bonsai", "arena.bonsai"])
+def test_the_box_and_the_arena_have_no_zapit_camera(name):
+    assert ZAPIT_CAMERA_VIEW not in lint.Workflow(ROOT, name).text
 
 
 def test_the_microphone_s_first_2_s_are_the_check_s_microphone_wav():
@@ -352,7 +358,7 @@ def test_the_projector_s_timing_is_the_check_s_projectortiming_csv():
     seconds = float(inner[writer].find(W + "Combinator").findtext(P1 + "RecordSeconds"))
     assert sum(got.values()) / 240 + 0.2 < seconds <= 10
 
-PART_KINDS = {"dome.bonsai": "microphone,speakerArray,projector", "bbox.bonsai": ""}
+PART_KINDS = {"dome.bonsai": "microphone,speakerArray,projector", "bbox.bonsai": "", "arena.bonsai": ""}
 
 
 @pytest.mark.parametrize("name", KINDS)
@@ -410,5 +416,6 @@ def test_the_dome_s_by_hand_commands():
     names = [n.findtext(W + "Name") for n in nodes]
     (play,) = [i for i, n in enumerate(nodes) if _combinator(n) == "p1:PlaySpeakers"]
     assert {label: names[a] for a, b, label in edges if b == play if label != "Source1"} == {"Source2": "SpeakerNames", "Source3": "TestSounds"}
-    assert "orcl:DeclareControls" not in lint.Workflow(ROOT, "bbox.bonsai").text
-    assert not {"SyncSquare", "WhiteField", "PlaySpeakers"} & {n for _, k, n in lint.control_declarations(lint.Workflow(ROOT, "bbox.bonsai")) if k == "command"}
+    for name in ("bbox.bonsai", "arena.bonsai"):
+        assert "orcl:DeclareControls" not in lint.Workflow(ROOT, name).text
+        assert not {"SyncSquare", "WhiteField", "PlaySpeakers"} & {n for _, k, n in lint.control_declarations(lint.Workflow(ROOT, name)) if k == "command"}
