@@ -3,10 +3,11 @@
                  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
                  xmlns:p1="clr-namespace:;assembly=Extensions"
                  xmlns:rx="clr-namespace:Bonsai.Reactive;assembly=Bonsai.Core"
+                 xmlns:dev="clr-namespace:CoenRigs.Devices;assembly=CoenRigs.Devices"
                  xmlns:orcl="clr-namespace:CoenRigs.Control;assembly=CoenRigs.Control"
                  xmlns:lv="clr-namespace:CoenRigs.LiveView;assembly=CoenRigs.LiveView"
                  xmlns="https://bonsai-rx.org/2018/workflow">
-  <Description>The open LED arena's preflight, run from app-rig-control's Preflight page and card as the test mouse: the arena's rig list (CoenRigs.Blocks ArenaHardware) opens and readies every device as an arena task does, no experiment folder (NoExperimentFolder), and the lab's check (CoenRigs.Devices PreflightChecks) counts each rig.yml device from its piece's data (the rig list's taps, CoenRigs.Blocks ArenaHardwareTaps). The session stays at Ready: every check is the controller's Check command (PreflightChecks, with no Go), each in its own folder under ChecksFolder, its devices counted for TaskPath's countSeconds (config\task-arena.yml); the arena has no parts of its own (PartKinds empty), so a check is done on its count. The LED arena (LedArena-Main) is no counted device: its Arduino sends only when commanded, so its Ready stage, its ready line at Start, is its check, and a missing or silent arena stops the preflight at Start naming it. A device that fails as it opens stops the preflight naming it, as it stops a task. Each Harp device's clock must agree with the timestamp generator's (HarpClockAgrees) before Ready. Pulse and Reset on BehaviorBoard-Main are the board's ManualPulses piece. coen_qc_preflight_rig.judge applies the thresholds.</Description>
+  <Description>The open LED arena's preflight, run from app-rig-control's Preflight page and card as the test mouse: the arena's rig list (CoenRigs.Blocks ArenaHardware) opens and readies every device as an arena task does, no experiment folder (NoExperimentFolder), and the lab's check (CoenRigs.Devices PreflightChecks) counts each rig.yml device from its piece's data (the rig list's taps, CoenRigs.Blocks ArenaHardwareTaps). The session stays at Ready: every check is the controller's Check command (PreflightChecks, with no Go), each in its own folder under ChecksFolder, its counted devices counted for TaskPath's countSeconds (config\task-arena.yml) and this workflow's part (PartKinds ledArena) awaited, run again at every check that names the LED arena (CheckStarted, ChecksOfKind) and reporting its end on CheckPartDone (PartDone) once its file is closed. The LED arena (LedArena-Main) is no counted device: its Arduino sends only when commanded. A missing or silent arena stops the preflight at Start naming it (its Ready stage), and at a check of LedArena-Main each rig.yml tile is lit white in turn and what the overhead camera saw is written as the check's LedArena-Main.csv (LedArenaTiles), so the judge sees every tile light, with no question asked. A device that fails as it opens stops the preflight naming it, as it stops a task. Each Harp device's clock must agree with the timestamp generator's (HarpClockAgrees) before Ready. Pulse and Reset on BehaviorBoard-Main are the board's ManualPulses piece. coen_qc_preflight_rig.judge applies the thresholds.</Description>
   <Workflow>
     <Nodes>
       <Expression xsi:type="ExternalizedMapping">
@@ -68,15 +69,91 @@
         </Workflow>
       </Expression>
       <Expression xsi:type="ExternalizedMapping">
-        <Property Name="ChecksFolder" Description="The folder each check's own folder is made in (its Id: check.json, raw.csv); a launch property." />
+        <Property Name="ChecksFolder" Description="The folder each check's own folder is made in (its Id: check.json, raw.csv, LedArena-Main.csv); a launch property." />
         <Property Name="TaskPath" Description="The task file: config\task-arena.yml as app-rig-control writes it before the launch." />
       </Expression>
       <Expression xsi:type="IncludeWorkflow" Path="CoenRigs.Devices:PreflightChecks.bonsai">
         <ChecksFolder>preflight\checks</ChecksFolder>
         <TaskPath>..\config\task-arena.yml</TaskPath>
-        <PartKinds />
+        <PartKinds>ledArena</PartKinds>
       </Expression>
       <Expression xsi:type="IncludeWorkflow" Path="CoenRigs.Blocks:ArenaHardwareTaps.bonsai" />
+      <Expression xsi:type="GroupWorkflow">
+        <Name>LedArenaTiles</Name>
+        <Description>Proves every tile of the LED arena lights, as the overhead camera sees it, for the judge (coen_qc_preflight_rig.led_arena), at each check of LedArena-Main (CheckStarted, ChecksOfKind ledArena): from the check's start CheckTiles sends LedArena-Main.Commands every tile off, then each rig.yml tile white (LedFrame.FromTiles against the arena's entry, LedArena-Main), then off, as the task's tile mapper does, each state measured on Camera-Overhead.Data's frame rig.yml's tileMapping.settleFrames frames after it is sent: the frame's mean level, its pixels above tileMapping.threshold with their centroid and bounding box, the pixels an earlier tile already had, and the Harp times, each a row of the check's LedArena-Main.csv. Then every tile off, the file closed, and PartDone into CheckPartDone once it is closed. 25 tiles at 5 settle frames is 256 frames, 5.1 s at 50 frames a second; CheckTiles ends itself, every tile off and an error row written, at 55 s, inside the check's 60 s part deadline. LedArena-Main.Commands is the piece's BehaviorSubject, which the part's end leaves open.</Description>
+        <Workflow>
+          <Nodes>
+            <Expression xsi:type="SubscribeSubject">
+              <Name>CheckStarted</Name>
+            </Expression>
+            <Expression xsi:type="Combinator">
+              <Combinator xsi:type="dev:ChecksOfKind">
+                <dev:Kind>ledArena</dev:Kind>
+              </Combinator>
+            </Expression>
+            <Expression xsi:type="rx:SelectMany">
+              <Name>Tiles</Name>
+              <Description>One check's tiles lit and measured into the check's LedArena-Main.csv, then the part's end.</Description>
+              <Workflow>
+                <Nodes>
+                  <Expression xsi:type="WorkflowInput">
+                    <Name>Source1</Name>
+                  </Expression>
+                  <Expression xsi:type="rx:AsyncSubject">
+                    <Name>ArenaCheck</Name>
+                  </Expression>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>Camera-Overhead.Data</Name>
+                  </Expression>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>LedArena-Main</Name>
+                  </Expression>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>ArenaCheck</Name>
+                  </Expression>
+                  <Expression xsi:type="Combinator">
+                    <Combinator xsi:type="p1:CheckTiles">
+                      <p1:Camera>Camera-Overhead</p1:Camera>
+                      <p1:LimitSeconds>55</p1:LimitSeconds>
+                    </Combinator>
+                  </Expression>
+                  <Expression xsi:type="MulticastSubject">
+                    <Name>LedArena-Main.Commands</Name>
+                  </Expression>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>ArenaCheck</Name>
+                  </Expression>
+                  <Expression xsi:type="Combinator">
+                    <Combinator xsi:type="dev:PartDone">
+                      <dev:Kind>ledArena</dev:Kind>
+                      <dev:CloseSeconds>1</dev:CloseSeconds>
+                    </Combinator>
+                  </Expression>
+                  <Expression xsi:type="WorkflowOutput" />
+                </Nodes>
+                <Edges>
+                  <Edge From="0" To="1" Label="Source1" />
+                  <Edge From="2" To="5" Label="Source1" />
+                  <Edge From="3" To="5" Label="Source2" />
+                  <Edge From="4" To="5" Label="Source3" />
+                  <Edge From="5" To="6" Label="Source1" />
+                  <Edge From="6" To="8" Label="Source1" />
+                  <Edge From="7" To="8" Label="Source2" />
+                  <Edge From="8" To="9" Label="Source1" />
+                </Edges>
+              </Workflow>
+            </Expression>
+            <Expression xsi:type="MulticastSubject">
+              <Name>CheckPartDone</Name>
+            </Expression>
+          </Nodes>
+          <Edges>
+            <Edge From="0" To="1" Label="Source1" />
+            <Edge From="1" To="2" Label="Source1" />
+            <Edge From="2" To="3" Label="Source1" />
+          </Edges>
+        </Workflow>
+      </Expression>
       <Expression xsi:type="lv:StreamDevices">
         <Name>LiveView</Name>
         <Description>Streams every rig.yml device the pieces publish (their &lt;Device&gt;.Data) to app-rig-control's live view (CoenRigs.LiveView): data on TCP 5556, video on 5558. No experiment folder, so the session key stays ready. Last in the workflow: it finds only subjects built before it.</Description>

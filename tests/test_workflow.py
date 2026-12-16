@@ -358,7 +358,40 @@ def test_the_projector_s_timing_is_the_check_s_projectortiming_csv():
     seconds = float(inner[writer].find(W + "Combinator").findtext(P1 + "RecordSeconds"))
     assert sum(got.values()) / 240 + 0.2 < seconds <= 10
 
-PART_KINDS = {"dome.bonsai": "microphone,speakerArray,projector", "bbox.bonsai": "", "arena.bonsai": ""}
+PART_KINDS = {"dome.bonsai": "microphone,speakerArray,projector", "bbox.bonsai": "", "arena.bonsai": "ledArena"}
+
+
+def test_the_led_arena_s_tiles_are_the_check_s_led_arena_main_csv():
+    # 16 Dec 2026: at each check of LedArena-Main, CheckTiles lights each rig.yml tile white in turn through the piece's
+    # Commands (LedFrame.FromTiles against LedArena-Main's entry) and measures the overhead camera's frames, writing the
+    # check's LedArena-Main.csv, the file coen_qc_preflight_rig.led_arena judges; its end, the file closed, is PartDone's.
+    from coen_qc_preflight_rig import led_arena
+
+    wf = lint.Workflow(ROOT, "arena.bonsai")
+    kind, inner, inner_edges = _part(wf, "LedArenaTiles", "Tiles")
+    assert kind == "ledArena"
+    names = [n.findtext(W + "Name") for n in inner]
+    (tiles,) = [i for i, n in enumerate(inner) if _combinator(n) == "p1:CheckTiles"]
+    feeds = {label: names[a] for a, b, label in inner_edges if b == tiles}
+    assert feeds == {"Source1": "Camera-Overhead.Data", "Source2": "LedArena-Main", "Source3": names[1]}
+    (send,) = [b for a, b, _ in inner_edges if a == tiles]
+    assert (inner[send].get(XSI), names[send]) == ("MulticastSubject", "LedArena-Main.Commands")
+    (done,) = [i for i, n in enumerate(inner) if _combinator(n) == "dev:PartDone"]
+    assert {label: a for a, b, label in inner_edges if b == done}["Source1"] == send, "done once the part, its file closed, ends"
+    settings = {c.tag.split("}")[1]: c.text for c in inner[tiles].find(W + "Combinator")}
+    fixture = yaml.safe_load((ROOT / "tests" / "fixtures" / "PINK-ACUTE.yml").read_text(encoding="utf-8"))
+    arena = fixture["ledArena"]["main"]
+    assert settings["Camera"] == arena["camera"] == "Camera-Overhead"  # ArenaHardware's one camera
+    # PINK-ACUTE: (2 x 25 tiles + 1) states x 5 settle frames + 1 frames at 50 frames/s, 5.1 s, and the 1 s close, end well
+    # inside the part's own limit, which ends inside the check's 60 s part deadline.
+    frames = (2 * len(arena["tiles"]) + 1) * arena["tileMapping"]["settleFrames"] + 1
+    seconds = frames / fixture["behaviorBoard"]["main"]["cameraTriggerController"]["trigger0Frequency"]
+    assert seconds + 1 < 10 < float(settings["LimitSeconds"]) < 60
+    cs = (ROOT / "src" / "TaskLogic" / "Preflight.cs").read_text(encoding="utf-8")
+    assert f'const string Header = "{",".join(led_arena.COLUMNS)}";' in cs
+    assert 'Path.Combine(check.Folder, arena + ".csv")' in cs and led_arena.path(Path("C:/c/20261216-120000"), "LedArena-Main").name == "LedArena-Main.csv"
+    top = [e.findtext(W + "Name") or e.get("Path") for e in wf.root.find(W + "Workflow").find(W + "Nodes")]
+    assert top.index("LedArenaTiles") == top.index("CoenRigs.Blocks:ArenaHardwareTaps.bonsai") + 1 == len(top) - 2  # before LiveView
 
 
 @pytest.mark.parametrize("name", KINDS)
