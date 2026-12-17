@@ -122,7 +122,12 @@ def verdict(device, limits: dict, check: Path, raw: dict | None = None) -> tuple
         return "; ".join(errors), {}
     if not tiles:
         return f"rig.yml's ledArena {device.instance} has no tiles to light", {}
-    offs = [int(_number(r, "pixelsAbove") or 0) for r in rows if r.get("state") == "off"]
+    offs, before = [], ""  # each off frame's pixels and the tile lit just before it ("" for the first, before any)
+    for r in rows:
+        if r.get("state") == "lit":
+            before = r["tile"]
+        elif r.get("state") == "off":
+            offs.append((int(_number(r, "pixelsAbove") or 0), before))
     lit = {r["tile"]: r for r in rows if r.get("state") == "lit"}
     each = []
     for tile in tiles:
@@ -137,16 +142,21 @@ def verdict(device, limits: dict, check: Path, raw: dict | None = None) -> tuple
     errors, misplaced = places(seen, centres, limits["maxPlaceErrorCm"])
     for t in each:
         t["placeErrorCm"] = errors.get(t["tile"])
-    found = {"lit": sum(t["lit"] for t in each), "offPixels": max(offs, default=0), "tiles": each}
+    found = {"lit": sum(t["lit"] for t in each), "offPixels": max((p for p, _ in offs), default=0), "tiles": each}
     problems = []
     if dark := [t["tile"] for t in each if not t["lit"]]:
         problems.append(f"{found['lit']} of {len(tiles)} tiles lit; dark: {', '.join(dark)} "
                         f"(fewer than {limits['minLitPixels']} pixels above tileMapping.threshold {threshold})")
+    over = f"with every tile off {found['offPixels']} pixels are above tileMapping.threshold {threshold}"
     if not offs:
         problems.append("no frame was measured with every tile off")
-    elif found["offPixels"] > limits["maxOffPixels"]:
-        problems.append(f"with every tile off {found['offPixels']} pixels are above tileMapping.threshold {threshold}: "
-                        "the camera sees light the arena does not make")
+    elif any(p > limits["maxOffPixels"] for p, tile in offs if not tile):
+        problems.append(f"{over} before any tile lit: a tile stuck on, or light the arena does not make (room light, a "
+                        "reflection)")
+    elif after := list(dict.fromkeys(tile for p, tile in offs if p > limits["maxOffPixels"])):
+        problems.append(f"{over} just after {', '.join(after)} lit: still lit tileMapping.settleFrames "
+                        f"{device.settings.tile_mapping.settle_frames} frames after it was sent off (settleFrames too short, "
+                        "or the tile stuck on)")
     shared = [f"{t['tile']} lights {t['overlapPixels']} pixels {t['overlapTile']} lit" for t in each
               if t["lit"] and t["overlapPixels"] > limits["maxOverlapPixels"]]
     placed = [t for t in each if t["lit"] and t["centroidX"] is not None and t["centroidY"] is not None]

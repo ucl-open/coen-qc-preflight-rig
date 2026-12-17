@@ -232,8 +232,17 @@ def test_a_tile_lighting_pixels_an_earlier_tile_lit_is_named(tmp_path):
 def test_light_with_every_tile_off_fails(tmp_path):
     # Any pixel above the threshold with every tile off would be the first tile's in the task's mapper, and stop it at the next.
     record = _arena(tmp_path, GOOD_ARENA, off_pixels=40)
-    assert _arena_why(record) == {"LedArena-Main": "with every tile off 40 pixels are above tileMapping.threshold 128: the "
-                                                   "camera sees light the arena does not make"}
+    assert _arena_why(record) == {"LedArena-Main": "with every tile off 40 pixels are above tileMapping.threshold 128 before "
+                                                   "any tile lit: a tile stuck on, or light the arena does not make (room "
+                                                   "light, a reflection)"}
+
+
+def test_light_left_after_a_tile_names_the_tile_and_settle_frames(tmp_path):
+    # Off frames lit only after tile04 and tile11: their light outlasted settleFrames, or they stayed on; not room light.
+    record = _arena(tmp_path, GOOD_ARENA, off_after={"tile04": 30, "tile11": 12})
+    assert _arena_why(record) == {"LedArena-Main": "with every tile off 30 pixels are above tileMapping.threshold 128 just "
+                                                   "after tile04, tile11 lit: still lit tileMapping.settleFrames 5 frames "
+                                                   "after it was sent off (settleFrames too short, or the tile stuck on)"}
 
 
 def test_two_swapped_tiles_are_named(tmp_path):
