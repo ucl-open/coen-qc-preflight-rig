@@ -4,7 +4,7 @@ History is in `git log`.
 
 ## Open
 
-- The arena preflight (`src\arena.bonsai`) needs a lib-coen-rigs release with `ArenaHardware`, `LitRegion` and `LitLabels` (branch `arena-rig`, to be 2.2.0). Merged on the 2.1.1 pin, every workflow breaks, not only the arena's: `src\TaskLogic\Preflight.cs` (`CheckTiles`) builds into the one `Extensions.dll` that `src\dome.bonsai` and `src\bbox.bonsai` load too, and it does not compile without those types. Nor can main take the 2.2.0 pin without this branch: 2.2.0 adds `ledArena` to `PREFLIGHT_DEVICE_KINDS`, and main's `plan.py` has no `_FIELDS` entry for it, so `plan` raises KeyError on every rig.yml, a dome's and a box's included. The pin and this branch go in together. Then run it on PINK-ACUTE: it has never run on hardware, and the arena's `rig.yml` is not on the share yet (the test fixture's ports and serials are invented).
+- The arena preflight (`src\arena.bonsai`) is on lib-coen-rigs 2.2.0 and has never run on hardware. Run it on PINK-ACUTE: it has never run on hardware, and the arena's `rig.yml` is not on the share yet (the test fixture's ports and serials are invented).
 - Run the bbox preflight on a rig: it has not run on one since the rig lists (16 Nov 2026). The dome preflight has not run headless (a dome run opens the projector full screen).
 - A dome stop can be held in BonVision's teardown (`ReplaySubject<OpenTK.Matrix4>` Unsubscribe under the draw chain, GREEN-DOME-2, 15 Nov 2026); `EndAfterStop` ends Bonsai 2 s after the stop meanwhile. Wants full stacks of a held stop (`GraceSeconds` 0 in a scratch copy).
 - Thresholds set on a rig.
