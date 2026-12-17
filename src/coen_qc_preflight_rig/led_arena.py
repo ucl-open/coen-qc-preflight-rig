@@ -53,8 +53,9 @@ def places(seen: dict[str, tuple[float, float]], centres: dict[str, tuple[float,
     an affine map (any scale, rotation, mirror or tilt of the camera). A tile's error is its distance from where the other
     tiles put it: its leave-one-out residual (e / (1 - h), h its leverage), so a far-off tile cannot pull the fit onto
     itself. While the worst of these is over `limit` that tile is dropped and the rest refitted, keeping more than half the
-    tiles: a wrong tile or two drop out and are judged against the right ones. A fit still off over half the tiles fails
-    whole, naming no tile, as nothing then says which tiles are right."""
+    tiles: a wrong tile or two drop out and are judged against the right ones. When the dropping stops at half the tiles
+    with a kept tile still off, no fit was found and the check fails whole, naming no tile, as nothing then says which
+    tiles are right (a better fit may exist: the search is greedy, so the message says only that none was found)."""
     names = [t for t in centres if t in seen]
     at: dict[tuple[float, float], list[str]] = {}
     for tile, centre in centres.items():
@@ -83,8 +84,8 @@ def places(seen: dict[str, tuple[float, float]], centres: dict[str, tuple[float,
     error[keep] = left_out
     errors = {t: round(float(e), 2) for t, e in zip(names, error)}
     if left_out[worst] > limit:
-        return errors, [f"the tiles' seen places fit rig.yml's centres for no camera placement: over half of them stay more "
-                        f"than {limit:g} cm from their places"]
+        return errors, [f"no fit of the camera's view was found that places over half the tiles within maxPlaceErrorCm "
+                        f"({limit:g} cm) of their rig.yml places: check the layout row by row"]
     bad = [i for i in range(len(names)) if error[i] > limit]
     problems = []
     partner = {}  # two tiles each seen at the other's place

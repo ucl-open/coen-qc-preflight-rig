@@ -293,6 +293,10 @@ def test_places_need_distinct_rig_yml_centres():
                                                     "cannot be checked"])
 
 
+NO_FIT = ("no fit of the camera's view was found that places over half the tiles within maxPlaceErrorCm (5 cm) of their "
+          "rig.yml places: check the layout row by row")
+
+
 def test_tiles_scattered_against_rig_yml_fail_whole_naming_none():
     # Over half the tiles off any one fit: nothing says which tiles are right, so none is named.
     from coen_qc_preflight_rig import led_arena
@@ -301,8 +305,17 @@ def test_tiles_scattered_against_rig_yml_fail_whole_naming_none():
     rng = np.random.default_rng(1)
     seen = {t: tuple(rng.uniform(0, 500, 2)) for t in centres}
     errors, problems = led_arena.places(seen, centres, 5)
-    assert len(errors) == 25 and problems == ["the tiles' seen places fit rig.yml's centres for no camera placement: over "
-                                              "half of them stay more than 5 cm from their places"]
+    assert len(errors) == 25 and problems == [NO_FIT]
+
+
+def test_a_fit_not_found_says_only_that_none_was_found(tmp_path):
+    # 17 of 25 tiles right, 8 seen at each other's places: the greedy dropping stops at half the tiles with one kept tile
+    # still off, so no fit is found though one exists; the message claims no more than that.
+    moved = {"tile09": "tile24", "tile02": "tile23", "tile22": "tile02", "tile04": "tile25", "tile25": "tile04",
+             "tile24": "tile03", "tile03": "tile22", "tile23": "tile09"}
+    tiles = rig.load(FIXTURES / "PINK-ACUTE.yml").led_arena["main"].tiles
+    record = _arena(tmp_path, GOOD_ARENA, places={a: (tiles[b].x_cm, tiles[b].y_cm) for a, b in moved.items()})
+    assert _arena_why(record) == {"LedArena-Main": NO_FIT}
 
 
 def test_the_tiles_unmeasured_fail_saying_why(tmp_path):
