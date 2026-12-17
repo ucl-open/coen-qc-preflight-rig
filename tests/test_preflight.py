@@ -19,6 +19,7 @@ DOME = ["BehaviorBoard-Main", "TimestampGeneratorGen3-Main", "StepperDriver-A", 
         "SpeakerArray", "Projector"]
 DOMES = ["GREEN-DOME-1", "GREEN-DOME-2", "BLUE-OPTO-1", "BLUE-OPTO-2"]
 BBOXES = ["BBOX-1"]  # BBOX-2's still has CHANGE-ME for its board and camera
+ARENAS = ["PINK-ACUTE"]  # invented ports and serials: the arena's rig.yml is not on the share yet
 ZAPIT_DOME = DOME[:9] + ["Camera-Zapit"] + DOME[9:]  # BLUE-OPTO-2: its camera: zapit: entry is one more camera
 
 
@@ -27,7 +28,7 @@ def test_a_dome_plans_every_device(name):
     assert [d.name for d in plan.plan(rig.load(FIXTURES / f"{name}.yml"))] == (ZAPIT_DOME if name == "BLUE-OPTO-2" else DOME)
 
 
-@pytest.mark.parametrize("name", DOMES + BBOXES)
+@pytest.mark.parametrize("name", DOMES + BBOXES + ARENAS)
 def test_a_fixture_is_a_valid_lab_rig(name):
     from coen_rigs.rigs.lab_rig import LabRig
 
@@ -118,6 +119,245 @@ def test_a_device_rig_yml_does_not_declare_fails(tmp_path):
     record = _judge(tmp_path, GOOD_BBOX + [("StepperDriver-A", "messages", "5", "")])
     assert not record["passed"]
     assert record["devices"][-1]["why"] == "checked, but rig.yml does not declare it"
+
+
+ARENA = ["BehaviorBoard-Main", "TimestampGeneratorGen3-Main", "LicketySplit-Left", "LicketySplit-Right", "Camera-Overhead"]
+GOOD_ARENA = [(d, m, v, "") for d in ARENA[:4] for m, v in (("messages", "120"), ("seconds", "5"))] + \
+             [("Camera-Overhead", "frames", "250", ""), ("Camera-Overhead", "seconds", "5", "")]
+
+
+def _tiles(check, lit=None, places=None, off_pixels=0, off_after=None, camera=None, extra=()):
+    """A check's LedArena-Main.csv as LedArenaTiles writes it for PINK-ACUTE's 25 tiles (Preflight.cs TileCheck): every tile
+    off, then each tile lit and off again, a frame each 0.1 s; each tile `lit` (pixels above the threshold, 300 by default)
+    at its rig.yml place in cm (`places` moves one), seen through `camera` (cm to pixels, 10 pixels a cm by default), every
+    off frame `off_pixels` (`off_after` gives the one after a tile its own); `extra` rows appended."""
+    from coen_qc_preflight_rig import led_arena
+
+    arena = rig.load(FIXTURES / "PINK-ACUTE.yml").led_arena["main"]
+    lit, places, off_after = lit or {}, places or {}, off_after or {}
+    camera = camera or (lambda x, y: (x * 10, 500 - y * 10))  # square to the floor, the image's y down
+    blank = dict.fromkeys(led_arena.COLUMNS, "")
+    rows, t = [], 0.0
+
+    def frame(state, tile="", pixels=0, at=None):
+        nonlocal t
+        t += 0.1
+        row = blank | {"state": state, "tile": tile, "sentHarpTime": f"{t - 0.1:.6f}", "frameHarpTime": f"{t:.6f}",
+                       "width": "720", "height": "540", "meanLevel": "12.5", "pixelsAbove": str(pixels)}
+        if pixels and at:
+            row |= {"centroidX": f"{at[0]:g}", "centroidY": f"{at[1]:g}", "left": str(int(at[0]) - 5), "top": str(int(at[1]) - 5),
+                    "right": str(int(at[0]) + 5), "bottom": str(int(at[1]) + 5)}
+        if state == "lit":
+            row["overlapPixels"] = "0"
+        rows.append(row)
+
+    frame("off", pixels=off_pixels)
+    for name, tile in arena.tiles.items():
+        frame("lit", name, lit.get(name, 300), camera(*places.get(name, (tile.x_cm, tile.y_cm))))
+        frame("off", pixels=off_after.get(name, off_pixels))
+    rows += [blank | r for r in extra]
+    check.mkdir(parents=True, exist_ok=True)
+    with open(led_arena.path(check, "LedArena-Main"), "w", newline="", encoding="utf-8") as f:
+        f.write(",".join(led_arena.COLUMNS) + "\n" + "".join(",".join(r[c] for c in led_arena.COLUMNS) + "\n" for r in rows))
+    return rows
+
+
+def _arena(tmp_path, rows, tiles=True, **lit):
+    """PINK-ACUTE's check with `rows` in raw.csv and, with `tiles`, its LED arena's rows (_tiles(**lit))."""
+    check = _raw(tmp_path, rows)
+    if tiles:
+        _tiles(check, **lit)
+    return judge.judge(FIXTURES / "PINK-ACUTE.yml", check, THRESHOLDS, "PINK-ACUTE", "abc")
+
+
+def _arena_why(record):
+    return {d["device"]: d.get("why") for d in record["devices"] if not d["ok"]}
+
+
+def test_the_arena_plans_its_counted_devices_and_its_led_arena():
+    # The LED arena (ledArena: main:) is a preflight kind with no count (lib-coen-rigs PREFLIGHT_NOT_COUNTED): its row is
+    # LedArena-Main, after the counted devices, judged from its part's file.
+    loaded = rig.load(FIXTURES / "PINK-ACUTE.yml")
+    assert loaded.led_arena
+    assert [d.name for d in plan.plan(loaded)] == ARENA + ["LedArena-Main"]
+
+
+def test_an_arena_that_works_passes(tmp_path):
+    record = _arena(tmp_path, GOOD_ARENA)
+    assert record["passed"], record
+    assert [d["device"] for d in record["devices"]] == ARENA + ["LedArena-Main"]
+    arena = record["devices"][-1]
+    assert (arena["lit"], arena["offPixels"], len(arena["tiles"])) == (25, 0, 25)
+    assert (arena["cameraRotationDeg"], arena["mirrored"]) == (0.0, False)
+    assert arena["tiles"][0] == {"tile": "tile01", "lit": True, "pixelsAbove": 300, "centroidX": 50.0, "centroidY": 450.0,
+                                 "overlapPixels": 0, "overlapTile": "", "placeErrorCm": 0.0}
+    json.dumps(record)  # the record's JSON takes every value
+
+
+def test_an_arena_lick_detector_that_did_not_report_fails(tmp_path):
+    rows = [r for r in GOOD_ARENA if r[0] != "LicketySplit-Right"]
+    record = _arena(tmp_path, rows)
+    assert not record["passed"]
+    assert _arena_why(record) == {"LicketySplit-Right": "did not report"}
+
+
+def test_each_dark_tile_is_named(tmp_path):
+    # Fewer than minLitPixels above tileMapping.threshold: a tile that did not light, or lit too dim for the task to map.
+    record = _arena(tmp_path, GOOD_ARENA, lit={"tile07": 0, "tile12": 49})
+    assert _arena_why(record) == {"LedArena-Main": "23 of 25 tiles lit; dark: tile07, tile12 (fewer than 50 pixels above "
+                                                   "tileMapping.threshold 128)"}
+    assert [t["tile"] for t in record["devices"][-1]["tiles"] if not t["lit"]] == ["tile07", "tile12"]
+
+
+def test_two_tiles_at_one_place_are_named(tmp_path):
+    # tile10 seen where tile09 is (two tiles' LEDs swapped onto one place, or one tile's light reaching the next).
+    record = _arena(tmp_path, GOOD_ARENA, places={"tile10": (35.3, 15.2)})
+    assert _arena_why(record) == {"LedArena-Main": "tile09 and tile10 at one place (3.6 pixels apart); tile10 seen 9.7 cm from "
+                                                   "its place"}
+
+
+def test_a_tile_lighting_pixels_an_earlier_tile_lit_is_named(tmp_path):
+    # The task's tile mapper stops on a pixel two tiles light (maxOverlapPixels 0, its rule).
+    check = _raw(tmp_path, GOOD_ARENA)
+    rows = _tiles(check)
+    tile = next(r for r in rows if r["tile"] == "tile03")
+    tile |= {"overlapPixels": "12", "overlapTile": "tile02"}
+    from coen_qc_preflight_rig import led_arena
+
+    with open(led_arena.path(check, "LedArena-Main"), "w", newline="", encoding="utf-8") as f:
+        f.write(",".join(led_arena.COLUMNS) + "\n" + "".join(",".join(r[c] for c in led_arena.COLUMNS) + "\n" for r in rows))
+    record = judge.judge(FIXTURES / "PINK-ACUTE.yml", check, THRESHOLDS, "PINK-ACUTE", "abc")
+    assert _arena_why(record) == {"LedArena-Main": "tile03 lights 12 pixels tile02 lit"}
+
+
+def test_light_with_every_tile_off_fails(tmp_path):
+    # Any pixel above the threshold with every tile off would be the first tile's in the task's mapper, and stop it at the next.
+    record = _arena(tmp_path, GOOD_ARENA, off_pixels=40)
+    assert _arena_why(record) == {"LedArena-Main": "with every tile off 40 pixels are above tileMapping.threshold 128 before "
+                                                   "any tile lit: a tile stuck on, or light the arena does not make (room "
+                                                   "light, a reflection)"}
+
+
+def test_light_left_after_a_tile_names_the_tile_and_settle_frames(tmp_path):
+    # Off frames lit only after tile04 and tile11: their light outlasted settleFrames, or they stayed on; not room light.
+    record = _arena(tmp_path, GOOD_ARENA, off_after={"tile04": 30, "tile11": 12})
+    assert _arena_why(record) == {"LedArena-Main": "with every tile off 30 pixels are above tileMapping.threshold 128 just "
+                                                   "after tile04, tile11 lit: still lit tileMapping.settleFrames 5 frames "
+                                                   "after it was sent off (settleFrames too short, or the tile stuck on)"}
+
+
+def test_two_swapped_tiles_are_named(tmp_path):
+    # tile07 and tile09 each seen at the other's place (their LED runs swapped in the wiring or in rig.yml): each lights alone.
+    record = _arena(tmp_path, GOOD_ARENA, places={"tile07": (35, 15), "tile09": (15, 15)})
+    assert _arena_why(record) == {"LedArena-Main": "tile07 and tile09 look swapped"}
+    errors = {t["tile"]: t["placeErrorCm"] for t in record["devices"][-1]["tiles"]}
+    assert (errors["tile07"], errors["tile09"], errors["tile01"]) == (20.0, 20.0, 0.0)
+
+
+def test_one_tile_off_its_place_is_named_with_its_distance(tmp_path):
+    record = _arena(tmp_path, GOOD_ARENA, places={"tile13": (37.3, 25)})
+    assert _arena_why(record) == {"LedArena-Main": "tile13 seen 12.3 cm from its place"}
+
+
+def test_tiles_off_at_the_corners_cannot_pull_the_fit_onto_themselves(tmp_path):
+    # Two corner tiles seen off (light at the image's edge): each is judged by where the other tiles put it, its leave-one-out
+    # residual, so the far one cannot drag the fit and hide the near one (a plain residual names tile25 alone).
+    record = _arena(tmp_path, GOOD_ARENA, places={"tile01": (0.5, 0.5), "tile25": (71.5, 53.5)})
+    assert _arena_why(record) == {"LedArena-Main": "tile01 seen 6.4 cm from its place; tile25 seen 27.8 cm from its place"}
+
+
+@pytest.mark.parametrize("camera,seen_as", [
+    (lambda x, y: (200 + 8 * (x * np.cos(0.5) - y * np.sin(0.5)), 500 - 8 * (x * np.sin(0.5) + y * np.cos(0.5))), (28.6, False)),
+    (lambda x, y: (600 - 10 * x, 520 - 10 * y), (180.0, True)),  # mirrored left to right
+    (lambda x, y: (600 - 10 * x, 30 + 10 * y), (180.0, False)),  # turned round
+    (lambda x, y: (40 + 10 * x, 30 + 10 * y), (0.0, True)),  # mirrored top to bottom
+], ids=["turned", "mirrored", "turned-round", "flipped"])
+def test_a_turned_or_mirrored_camera_passes_records_its_view_and_still_names_a_swap(tmp_path, camera, seen_as):
+    # A mirrored view (a mirrored camera image, or a mirrored layout) is recorded, never failed.
+    good = _arena(tmp_path / "good", GOOD_ARENA, camera=camera)
+    assert good["passed"]
+    assert (good["devices"][-1]["cameraRotationDeg"], good["devices"][-1]["mirrored"]) == seen_as
+    swapped = _arena(tmp_path / "swapped", GOOD_ARENA, camera=camera, places={"tile03": (45, 25), "tile15": (25, 5)})
+    assert _arena_why(swapped) == {"LedArena-Main": "tile03 and tile15 look swapped"}
+
+
+def test_too_few_lit_tiles_to_check_their_places_says_so(tmp_path):
+    lit = {f"tile{n:02d}": 0 for n in range(5, 26)}
+    why = _arena_why(_arena(tmp_path, GOOD_ARENA, lit=lit))["LedArena-Main"]
+    assert why.endswith("; 4 tiles lit with a centroid: 5 are needed to check their places against rig.yml's")
+
+
+def test_places_need_distinct_rig_yml_centres():
+    from coen_qc_preflight_rig import led_arena
+
+    seen = {f"t{n}": (10.0 * n, 10.0 * (n % 3)) for n in range(6)}
+    same = {f"t{n}": (5.0 * n, 0.0 if n else 5.0) for n in range(6)} | {"t1": (0.0, 5.0)}
+    assert led_arena.places(seen, same, 5) == ({}, ["rig.yml puts t0 and t1 at one centre (0, 5 cm)"], {})
+    line = {f"t{n}": (5.0 * n, 5.0) for n in range(6)}
+    assert led_arena.places(seen, line, 5) == ({}, ["rig.yml's tile centres (xCm, yCm) lie on one line: the tiles' places "
+                                                    "cannot be checked"], {})
+
+
+def test_many_tiles_off_their_place_say_the_names_may_be_wrong(tmp_path):
+    # Rows 1 and 2 swapped: the fit can blame the wrong row, so past four tiles the message says so.
+    tiles = rig.load(FIXTURES / "PINK-ACUTE.yml").led_arena["main"].tiles
+    places = {f"tile{n:02d}": (tiles[f"tile{n:02d}"].x_cm, 15) for n in range(1, 6)} | \
+             {f"tile{n:02d}": (tiles[f"tile{n:02d}"].x_cm, 5) for n in range(6, 11)}
+    why = _arena_why(_arena(tmp_path, GOOD_ARENA, places=places))["LedArena-Main"]
+    assert re.fullmatch(r"\d+ tiles are not where rig.yml puts them, starting with tile\d\d, tile\d\d, tile\d\d, tile\d\d; with "
+                        r"this many wrong the names may be the wrong ones: check the layout row by row", why), why
+
+
+NO_FIT = ("no fit of the camera's view was found that places over half the tiles within maxPlaceErrorCm (5 cm) of their "
+          "rig.yml places: check the layout row by row")
+
+
+def test_tiles_scattered_against_rig_yml_fail_whole_naming_none():
+    # Over half the tiles off any one fit: nothing says which tiles are right, so none is named.
+    from coen_qc_preflight_rig import led_arena
+
+    centres = {f"t{n}": (10.0 * (n % 5), 10.0 * (n // 5)) for n in range(25)}
+    rng = np.random.default_rng(1)
+    seen = {t: tuple(rng.uniform(0, 500, 2)) for t in centres}
+    errors, problems, seen_as = led_arena.places(seen, centres, 5)
+    assert len(errors) == 25 and problems == [NO_FIT] and seen_as == {}
+
+
+def test_a_fit_not_found_says_only_that_none_was_found(tmp_path):
+    # 17 of 25 tiles right, 8 seen at each other's places: the greedy dropping stops at half the tiles with one kept tile
+    # still off, so no fit is found though one exists; the message claims no more than that.
+    moved = {"tile09": "tile24", "tile02": "tile23", "tile22": "tile02", "tile04": "tile25", "tile25": "tile04",
+             "tile24": "tile03", "tile03": "tile22", "tile23": "tile09"}
+    tiles = rig.load(FIXTURES / "PINK-ACUTE.yml").led_arena["main"].tiles
+    record = _arena(tmp_path, GOOD_ARENA, places={a: (tiles[b].x_cm, tiles[b].y_cm) for a, b in moved.items()})
+    assert _arena_why(record) == {"LedArena-Main": NO_FIT}
+
+
+def test_the_tiles_unmeasured_fail_saying_why(tmp_path):
+    # No file (the part never wrote one), its error row (the camera rig.yml names is not the one measured), the lib's row
+    # for a part that did not finish, and a file that is not the tile check's.
+    assert _arena_why(_arena(tmp_path / "a", GOOD_ARENA, tiles=False)) == {
+        "LedArena-Main": "the tiles were not measured: no LedArena-Main.csv in the check"}
+    check = _raw(tmp_path / "b", GOOD_ARENA)
+    from coen_qc_preflight_rig import led_arena
+
+    led_arena.path(check, "LedArena-Main").write_text(",".join(led_arena.COLUMNS) + "\n" + "error" + "," * 17 +
+                                                      "LedArena-Main's camera is Camera-Face in rig.yml\n", encoding="utf-8")
+    record = judge.judge(FIXTURES / "PINK-ACUTE.yml", check, THRESHOLDS, "PINK-ACUTE", "abc")
+    assert _arena_why(record) == {"LedArena-Main": "LedArena-Main's camera is Camera-Face in rig.yml"}
+    late = _arena(tmp_path / "c", GOOD_ARENA + [("LedArena-Main", "error", "", "its part did not finish")])
+    assert _arena_why(late) == {"LedArena-Main": "its part did not finish"}
+    check = _raw(tmp_path / "d", GOOD_ARENA)
+    led_arena.path(check, "LedArena-Main").write_text("device,measure\n", encoding="utf-8")
+    assert "LedArena-Main.csv does not read" in _arena_why(judge.judge(FIXTURES / "PINK-ACUTE.yml", check, THRESHOLDS, "PINK-ACUTE", "abc"))["LedArena-Main"]
+
+
+def test_a_retest_of_the_led_arena_alone_judges_its_tiles_only(tmp_path):
+    # A Check of LedArena-Main alone: raw.csv its header only, the tiles' rows its report.
+    check = _raw(tmp_path, [])
+    _tiles(check)
+    record = judge.judge(FIXTURES / "PINK-ACUTE.yml", check, THRESHOLDS, "PINK-ACUTE", "abc", ["LedArena-Main"])
+    assert record["passed"] and [d["device"] for d in record["devices"]] == ["LedArena-Main"]
 
 
 PROJECTED = [("frames", "300"), ("seconds", "5")]
@@ -447,6 +687,9 @@ def test_each_file_has_its_fixed_name_in_the_check_s_folder():
     assert judge.speaker_path(check) == check / "SpeakerArray.wav"
     assert projector_timing.recording_path(check) == check / "ProjectorTiming.csv"
     assert projector_timing.display_path(check) == check / "Display.json"
+    from coen_qc_preflight_rig import led_arena
+
+    assert led_arena.path(check, "LedArena-Main") == check / "LedArena-Main.csv"
 
 
 def test_a_mic_opened_in_exclusive_mode_passes(tmp_path):

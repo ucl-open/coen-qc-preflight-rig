@@ -1,0 +1,91 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/Coen-Lab/lib-coen-rigs/main/src/coen_rigs/schemas/lab_rig.json
+# PINK-ACUTE, the open LED arena, in the lab rig model (lib-coen-rigs coen_rigs.rigs.lab_rig, laid out as its
+# rig-template.yml's arena parts). Ports and serials are invented for the tests. The arena drives timestampGeneratorGen3:
+# main:, behaviorBoard: main: with its two reward valves, licketySplit: left: and right:, camera: overhead: and
+# ledArena: main: (LedArena-Main, no counted device: its tiles are the LedArenaTiles part's).
+rootPath: C:\Coen-Lab-Local\Acquired-Data
+rigId: A1                 # app-rig-control's session numbering (A for the arena)
+
+behaviorBoard:
+  main:
+    portName: COM3
+    usbSerial: "AB0N2QXK"
+    pulseController:
+      outputPulseEnable: "DO1, DO2"
+      outputs:
+        DO1: { discriminatorType: CalibratedPulse, artefact: calibration/RewardValve-Left.json }
+        DO2: { discriminatorType: CalibratedPulse, artefact: calibration/RewardValve-Right.json }
+        DO3: { discriminatorType: FixedPulse, pulseWidthMs: 0 }   # unused: no Zapit
+    wiring:
+      DI3: { device: LedArenaSync }
+      DO0: { device: CameraTrigger, targets: [Camera-Overhead] }
+      DO1: { device: RewardValve, name: left }
+      DO2: { device: RewardValve, name: right }
+    cameraTriggerController:
+      trigger0Enabled: true     # camera trigger 0 shares the DO0 pin
+      trigger0Frequency: 50     # Hz
+      trigger1Enabled: false    # camera trigger 1 shares the DO1 pin, a reward valve's
+      trigger1Frequency: 50     # Hz, used only if trigger 1 is enabled
+
+timestampGeneratorGen3:
+  main:
+    portName: COM4
+    usbSerial: "AB0N3RTM"
+    timerFrequency: Timer1000Hz
+
+licketySplit:
+  left:
+    portName: COM5
+    usbSerial: "E664C856C360B937"
+  right:
+    portName: COM6
+    usbSerial: "E664C856C3A1B21F"
+
+camera:
+  overhead:
+    discriminatorType: SpinnakerCamera   # a FLIR camera, opened through Spinnaker
+    serialNumber: "24350117"
+    exposureUs: 19000
+    gainDb: 0
+    binning: 1
+    pixelFormat: Mono8     # stated: left out, a camera keeps the format stored on it
+
+videoEncoder:
+  codec: h264_nvenc
+
+ledArena:
+  main:
+    portName: COM11
+    baudRate: 115200
+    ledCount: 400
+    camera: Camera-Overhead
+    tracking: { threshold: 60, mouseIsDark: true, minAreaPixels: 200 }
+    tileMapping: { threshold: 128, settleFrames: 5 }
+    # Numbered left to right, row by row, as the camera sees the floor; the strip runs back along every second row.
+    tiles:
+      tile01: { firstLed: 0, ledCount: 16, xCm: 5, yCm: 5 }
+      tile02: { firstLed: 16, ledCount: 16, xCm: 15, yCm: 5 }
+      tile03: { firstLed: 32, ledCount: 16, xCm: 25, yCm: 5 }
+      tile04: { firstLed: 48, ledCount: 16, xCm: 35, yCm: 5 }
+      tile05: { firstLed: 64, ledCount: 16, xCm: 45, yCm: 5 }
+      tile06: { firstLed: 144, ledCount: 16, xCm: 5, yCm: 15 }
+      tile07: { firstLed: 128, ledCount: 16, xCm: 15, yCm: 15 }
+      tile08: { firstLed: 112, ledCount: 16, xCm: 25, yCm: 15 }
+      tile09: { firstLed: 96, ledCount: 16, xCm: 35, yCm: 15 }
+      tile10: { firstLed: 80, ledCount: 16, xCm: 45, yCm: 15 }
+      tile11: { firstLed: 160, ledCount: 16, xCm: 5, yCm: 25 }
+      tile12: { firstLed: 176, ledCount: 16, xCm: 15, yCm: 25 }
+      tile13: { firstLed: 192, ledCount: 16, xCm: 25, yCm: 25 }
+      tile14: { firstLed: 208, ledCount: 16, xCm: 35, yCm: 25 }
+      tile15: { firstLed: 224, ledCount: 16, xCm: 45, yCm: 25 }
+      tile16: { firstLed: 304, ledCount: 16, xCm: 5, yCm: 35 }
+      tile17: { firstLed: 288, ledCount: 16, xCm: 15, yCm: 35 }
+      tile18: { firstLed: 272, ledCount: 16, xCm: 25, yCm: 35 }
+      tile19: { firstLed: 256, ledCount: 16, xCm: 35, yCm: 35 }
+      tile20: { firstLed: 240, ledCount: 16, xCm: 45, yCm: 35 }
+      tile21: { firstLed: 320, ledCount: 16, xCm: 5, yCm: 45 }
+      tile22: { firstLed: 336, ledCount: 16, xCm: 15, yCm: 45 }
+      tile23: { firstLed: 352, ledCount: 16, xCm: 25, yCm: 45 }
+      tile24: { firstLed: 368, ledCount: 16, xCm: 35, yCm: 45 }
+      tile25: { firstLed: 384, ledCount: 16, xCm: 45, yCm: 45 }
+    spoutTiles: { left: tile02, right: tile10 }

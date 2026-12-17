@@ -1,8 +1,8 @@
 """Every rig's rig.yml, read by the lab rig model every lab workflow reads it with.
 
 lib-coen-rigs' `coen_rigs.rigs.lab_rig.LabRig` (in Bonsai, `CoenRigs.Rigs:ReadLabRig.bonsai`): each device
-kind is a group of named entries and defaults to none, each single section is optional, so a dome's file and a
-bbox's both load; a key the model lacks is refused, as every workflow refuses it at Start.
+kind is a group of named entries and defaults to none, each single section is optional, so a dome's file, a
+bbox's and the arena's all load; a key the model lacks is refused, as every workflow refuses it at Start.
 """
 
 from pathlib import Path

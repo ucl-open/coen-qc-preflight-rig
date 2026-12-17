@@ -5,7 +5,9 @@ lib writes `raw.csv`, one row per measurement, `device,measure,value,detail`: a 
 `error` with the message; a Harp board `messages` and `seconds`; a camera `frames` and `seconds`; a microphone
 `buffers` and `seconds`, with a burst of its audio from the workflow (`<device>.wav`, Microphone-UltraMic.wav); a
 projector `frames` and `seconds`. No person is asked anything (Pip, 13 Dec 2026). A speaker array has no rows: the
-microphone's recording of its bursts (`SpeakerArray.wav`) is its report, judged by `speakers`. Every device rig.yml
+microphone's recording of its bursts (`SpeakerArray.wav`) is its report, judged by `speakers`; nor has an LED arena:
+the overhead camera's view of each tile lit in turn (`<device>.csv`, LedArena-Main.csv) is its report, judged by
+`led_arena`. Every device rig.yml
 declares must report, and nothing else may: a missing or extra device fails the check, so a workflow that starts the
 wrong branches never passes. A projector is also held to its timing (`projector_timing`: the sync square read back
 through the photodiode, `ProjectorTiming.csv`, and the display mode, `Display.json`), each layer its own line in its
@@ -24,7 +26,7 @@ from pathlib import Path
 
 import yaml
 
-from coen_qc_preflight_rig import microphone, projector_timing, speakers
+from coen_qc_preflight_rig import led_arena, microphone, projector_timing, speakers
 from coen_qc_preflight_rig.plan import Planned, plan
 from coen_qc_preflight_rig.rig import load
 from coen_rigs.components.video import PylonCamera
@@ -262,6 +264,8 @@ def judge(rig_yml: Path, check: Path, thresholds: Path, rig_name: str, commit: s
         found = {}
         if device.kind == "speakerArray":  # heard by the microphone, its bursts' recording its report
             why, found = speaker_verdict(device, planned, rows, limits.get(device.kind) or {}, check)
+        elif device.kind == "ledArena":  # each tile lit for the overhead camera, its rows its report
+            why, found = led_arena.verdict(device, limits.get(device.kind) or {}, check, rows.get(device.name))
         else:
             why = device_verdict(device, rows.get(device.name), limits.get(device.kind) or {}, rig, check, Path(rig_yml).parent)
         devices.append({"device": device.name, "ok": not why, "why": why, **found})

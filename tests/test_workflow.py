@@ -1,5 +1,6 @@
 """Each rig kind's preflight against the lab's rules for a workflow's hardware (coen_rigs.rigs.workflow_lint): the domes'
-(src\\dome.bonsai, DomeHardware) and the behaviour boxes' (src\\bbox.bonsai, BBoxHardware), each its rig list, the lab's
+(src\\dome.bonsai, DomeHardware), the behaviour boxes' (src\\bbox.bonsai, BBoxHardware) and the open LED arena's
+(src\\arena.bonsai, ArenaHardware), each its rig list, the lab's
 check (CoenRigs.Devices PreflightChecks) and its task file, never a device opened by hand (Pip, 16 Nov 2026)."""
 
 import re
@@ -14,10 +15,12 @@ ROOT = Path(__file__).parents[1]
 W, XSI = lint.W, lint.XSI
 DOME = ["TimestampGeneratorGen3-Main", "BehaviorBoard-Main", "LicketySplit-Left", "LicketySplit-Right",
         "StepperDriver-A", "StepperDriver-B", "Camera-Face", "Camera-Pupil", "Camera-Body"]
+ARENA = ["TimestampGeneratorGen3-Main", "BehaviorBoard-Main", "LicketySplit-Left", "LicketySplit-Right", "Camera-Overhead", "LedArena-Main"]
 # Each workflow: its rig list, the devices it drives, its task file.
 KINDS = {
     "dome.bonsai": ("DomeHardware", DOME, "task-dome.yml"),
     "bbox.bonsai": ("BBoxHardware", ["BehaviorBoard-Main", "Camera-Overhead"], "task-bbox.yml"),
+    "arena.bonsai": ("ArenaHardware", ARENA, "task-arena.yml"),
 }
 # The rig lists and their taps as include paths, written whole so the move to lib-coen-rigs moves them by its table.
 RIG_LIST_PATHS = {
@@ -25,6 +28,8 @@ RIG_LIST_PATHS = {
     "DomeHardwareTaps": "CoenRigs.Blocks:DomeHardwareTaps.bonsai",
     "BBoxHardware": "CoenRigs.Blocks:BBoxHardware.bonsai",
     "BBoxHardwareTaps": "CoenRigs.Blocks:BBoxHardwareTaps.bonsai",
+    "ArenaHardware": "CoenRigs.Blocks:ArenaHardware.bonsai",
+    "ArenaHardwareTaps": "CoenRigs.Blocks:ArenaHardwareTaps.bonsai",
 }
 
 
@@ -47,7 +52,7 @@ def test_no_device_is_opened_by_hand(wf):
 
 
 def test_every_device_is_counted_by_the_rig_list_s_taps(wf):
-    # The rig list's taps include (DomeHardwareTaps, BBoxHardwareTaps) taps each piece's data, and the dome's
+    # The rig list's taps include (DomeHardwareTaps, BBoxHardwareTaps, ArenaHardwareTaps) taps each piece's data, and the dome's
     # projector frames, into DeviceTicks.
     assert lint.preflight_tap_problems(wf) == []
     assert f'Path="{RIG_LIST_PATHS[KINDS[wf.file][0] + "Taps"]}"' in wf.text
@@ -269,8 +274,9 @@ def test_the_dome_opens_the_zapit_camera_with_lib_s_zapit_camera_view():
     assert not [n for n in wf.root.iter(W + "Expression") if (n.findtext(W + "Name") or "").startswith(("Camera-Zapit", "Zapit"))]
 
 
-def test_the_box_has_no_zapit_camera():
-    assert ZAPIT_CAMERA_VIEW not in lint.Workflow(ROOT, "bbox.bonsai").text
+@pytest.mark.parametrize("name", ["bbox.bonsai", "arena.bonsai"])
+def test_the_box_and_the_arena_have_no_zapit_camera(name):
+    assert ZAPIT_CAMERA_VIEW not in lint.Workflow(ROOT, name).text
 
 
 def test_the_microphone_s_first_2_s_are_the_check_s_microphone_wav():
@@ -352,7 +358,40 @@ def test_the_projector_s_timing_is_the_check_s_projectortiming_csv():
     seconds = float(inner[writer].find(W + "Combinator").findtext(P1 + "RecordSeconds"))
     assert sum(got.values()) / 240 + 0.2 < seconds <= 10
 
-PART_KINDS = {"dome.bonsai": "microphone,speakerArray,projector", "bbox.bonsai": ""}
+PART_KINDS = {"dome.bonsai": "microphone,speakerArray,projector", "bbox.bonsai": "", "arena.bonsai": "ledArena"}
+
+
+def test_the_led_arena_s_tiles_are_the_check_s_led_arena_main_csv():
+    # 16 Dec 2026: at each check of LedArena-Main, CheckTiles lights each rig.yml tile white in turn through the piece's
+    # Commands (LedFrame.FromTiles against LedArena-Main's entry) and measures the overhead camera's frames, writing the
+    # check's LedArena-Main.csv, the file coen_qc_preflight_rig.led_arena judges; its end, the file closed, is PartDone's.
+    from coen_qc_preflight_rig import led_arena
+
+    wf = lint.Workflow(ROOT, "arena.bonsai")
+    kind, inner, inner_edges = _part(wf, "LedArenaTiles", "Tiles")
+    assert kind == "ledArena"
+    names = [n.findtext(W + "Name") for n in inner]
+    (tiles,) = [i for i, n in enumerate(inner) if _combinator(n) == "p1:CheckTiles"]
+    feeds = {label: names[a] for a, b, label in inner_edges if b == tiles}
+    assert feeds == {"Source1": "Camera-Overhead.Data", "Source2": "LedArena-Main", "Source3": names[1]}
+    (send,) = [b for a, b, _ in inner_edges if a == tiles]
+    assert (inner[send].get(XSI), names[send]) == ("MulticastSubject", "LedArena-Main.Commands")
+    (done,) = [i for i, n in enumerate(inner) if _combinator(n) == "dev:PartDone"]
+    assert {label: a for a, b, label in inner_edges if b == done}["Source1"] == send, "done once the part, its file closed, ends"
+    settings = {c.tag.split("}")[1]: c.text for c in inner[tiles].find(W + "Combinator")}
+    fixture = yaml.safe_load((ROOT / "tests" / "fixtures" / "PINK-ACUTE.yml").read_text(encoding="utf-8"))
+    arena = fixture["ledArena"]["main"]
+    assert settings["Camera"] == arena["camera"] == "Camera-Overhead"  # ArenaHardware's one camera
+    # PINK-ACUTE: (2 x 25 tiles + 1) states x 5 settle frames + 1 frames at 50 frames/s, 5.1 s, and the 1 s close, end well
+    # inside the part's own limit, which ends inside the check's 60 s part deadline.
+    frames = (2 * len(arena["tiles"]) + 1) * arena["tileMapping"]["settleFrames"] + 1
+    seconds = frames / fixture["behaviorBoard"]["main"]["cameraTriggerController"]["trigger0Frequency"]
+    assert seconds + 1 < 10 < float(settings["LimitSeconds"]) < 60
+    cs = (ROOT / "src" / "TaskLogic" / "Preflight.cs").read_text(encoding="utf-8")
+    assert f'const string Header = "{",".join(led_arena.COLUMNS)}";' in cs
+    assert 'Path.Combine(check.Folder, arena + ".csv")' in cs and led_arena.path(Path("C:/c/20261216-120000"), "LedArena-Main").name == "LedArena-Main.csv"
+    top = [e.findtext(W + "Name") or e.get("Path") for e in wf.root.find(W + "Workflow").find(W + "Nodes")]
+    assert top.index("LedArenaTiles") == top.index("CoenRigs.Blocks:ArenaHardwareTaps.bonsai") + 1 == len(top) - 2  # before LiveView
 
 
 @pytest.mark.parametrize("name", KINDS)
@@ -410,5 +449,6 @@ def test_the_dome_s_by_hand_commands():
     names = [n.findtext(W + "Name") for n in nodes]
     (play,) = [i for i, n in enumerate(nodes) if _combinator(n) == "p1:PlaySpeakers"]
     assert {label: names[a] for a, b, label in edges if b == play if label != "Source1"} == {"Source2": "SpeakerNames", "Source3": "TestSounds"}
-    assert "orcl:DeclareControls" not in lint.Workflow(ROOT, "bbox.bonsai").text
-    assert not {"SyncSquare", "WhiteField", "PlaySpeakers"} & {n for _, k, n in lint.control_declarations(lint.Workflow(ROOT, "bbox.bonsai")) if k == "command"}
+    for name in ("bbox.bonsai", "arena.bonsai"):
+        assert "orcl:DeclareControls" not in lint.Workflow(ROOT, name).text
+        assert not {"SyncSquare", "WhiteField", "PlaySpeakers"} & {n for _, k, n in lint.control_declarations(lint.Workflow(ROOT, name)) if k == "command"}

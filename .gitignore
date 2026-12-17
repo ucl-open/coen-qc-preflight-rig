@@ -12,3 +12,6 @@ __pycache__/
 src/preflight-raw.csv
 src/bin/
 src/obj/
+tests/Extensions.Tests/bin/
+tests/Extensions.Tests/obj/
+tests/Extensions.Tests/TestResults/
