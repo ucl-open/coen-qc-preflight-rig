@@ -2,6 +2,7 @@
 
 import json
 import re
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -14,6 +15,23 @@ from coen_qc_preflight_rig import judge, plan, rig
 
 FIXTURES = Path(__file__).parent / "fixtures"
 THRESHOLDS = Path(__file__).parents[1] / "config" / "thresholds.yml"
+
+
+def _arena_rig() -> Path:
+    """PINK-ACUTE's rig.yml for the installed lib-coen-rigs: its LED arena takes `brightness` from the release
+    that sends it from the PC (protocol 2), and an older one refuses the key. Once this repo is on that release,
+    the key goes in the fixture file and this helper goes."""
+    from coen_rigs.devices.led_arena import LedArena
+
+    text = (FIXTURES / "PINK-ACUTE.yml").read_text(encoding="utf-8")
+    if "brightness" in LedArena.model_fields and "    brightness:" not in text:
+        text = text.replace("    ledCount: 400\n", "    ledCount: 400\n    brightness: 10\n", 1)
+    folder = Path(tempfile.mkdtemp(prefix="preflight-arena-"))
+    (folder / "PINK-ACUTE.yml").write_text(text, encoding="utf-8")
+    return folder / "PINK-ACUTE.yml"
+
+
+ARENA_RIG = _arena_rig()
 DOME = ["BehaviorBoard-Main", "TimestampGeneratorGen3-Main", "StepperDriver-A", "StepperDriver-B",
         "LicketySplit-Left", "LicketySplit-Right", "Camera-Face", "Camera-Pupil", "Camera-Body",
         "SpeakerArray", "Projector"]
@@ -32,7 +50,7 @@ def test_a_dome_plans_every_device(name):
 def test_a_fixture_is_a_valid_lab_rig(name):
     from coen_rigs.rigs.lab_rig import LabRig
 
-    LabRig.model_validate(yaml.safe_load((FIXTURES / f"{name}.yml").read_text(encoding="utf-8")))
+    LabRig.model_validate(yaml.safe_load((ARENA_RIG if name in ARENAS else FIXTURES / f"{name}.yml").read_text(encoding="utf-8")))
 
 
 @pytest.mark.parametrize("name", BBOXES)
@@ -135,7 +153,7 @@ def _tiles(check, lit=None, places=None, off_pixels=0, off_after=None, camera=No
     `extra` rows appended."""
     from coen_qc_preflight_rig import led_arena
 
-    arena = rig.load(FIXTURES / "PINK-ACUTE.yml").led_arena["main"]
+    arena = rig.load(ARENA_RIG).led_arena["main"]
     lit, places, off_after, overlap, zones = lit or {}, places or {}, off_after or {}, overlap or {}, zones or {}
     camera = camera or (lambda x, y: (x * 10, y * 10))  # upright over the floor: xCm right, yCm down the image
     blank = dict.fromkeys(led_arena.COLUMNS, "")
@@ -171,7 +189,7 @@ def _arena(tmp_path, rows, tiles=True, **lit):
     check = _raw(tmp_path, rows)
     if tiles:
         _tiles(check, **lit)
-    return judge.judge(FIXTURES / "PINK-ACUTE.yml", check, THRESHOLDS, "PINK-ACUTE", "abc")
+    return judge.judge(ARENA_RIG, check, THRESHOLDS, "PINK-ACUTE", "abc")
 
 
 def _arena_why(record):
@@ -181,7 +199,7 @@ def _arena_why(record):
 def test_the_arena_plans_its_counted_devices_and_its_led_arena():
     # The LED arena (ledArena: main:) is a preflight kind with no count (lib-coen-rigs PREFLIGHT_NOT_COUNTED): its row is
     # LedArena-Main, after the counted devices, judged from its part's file.
-    loaded = rig.load(FIXTURES / "PINK-ACUTE.yml")
+    loaded = rig.load(ARENA_RIG)
     assert loaded.led_arena
     assert [d.name for d in plan.plan(loaded)] == ARENA + ["LedArena-Main"]
 
@@ -354,7 +372,7 @@ def test_places_need_distinct_rig_yml_centres():
 
 def test_many_tiles_off_their_place_say_the_names_may_be_wrong(tmp_path):
     # Rows 1 and 2 swapped: the fit can blame the wrong row, so past four tiles the message says so.
-    tiles = rig.load(FIXTURES / "PINK-ACUTE.yml").led_arena["main"].tiles
+    tiles = rig.load(ARENA_RIG).led_arena["main"].tiles
     places = {f"tile{n:02d}": (tiles[f"tile{n:02d}"].x_cm, 15) for n in range(1, 6)} | \
              {f"tile{n:02d}": (tiles[f"tile{n:02d}"].x_cm, 5) for n in range(6, 11)}
     why = _arena_why(_arena(tmp_path, GOOD_ARENA, places=places))["LedArena-Main"]
@@ -382,7 +400,7 @@ def test_a_fit_not_found_says_only_that_none_was_found(tmp_path):
     # still off, so no fit is found though one exists; the message claims no more than that.
     moved = {"tile09": "tile24", "tile02": "tile23", "tile22": "tile02", "tile04": "tile25", "tile25": "tile04",
              "tile24": "tile03", "tile03": "tile22", "tile23": "tile09"}
-    tiles = rig.load(FIXTURES / "PINK-ACUTE.yml").led_arena["main"].tiles
+    tiles = rig.load(ARENA_RIG).led_arena["main"].tiles
     record = _arena(tmp_path, GOOD_ARENA, places={a: (tiles[b].x_cm, tiles[b].y_cm) for a, b in moved.items()})
     assert _arena_why(record) == {"LedArena-Main": NO_FIT}
 
@@ -397,20 +415,20 @@ def test_the_tiles_unmeasured_fail_saying_why(tmp_path):
 
     led_arena.path(check, "LedArena-Main").write_text(",".join(led_arena.COLUMNS) + "\n" + "error" + "," * 18 +
                                                       "LedArena-Main's camera is Camera-Face in rig.yml\n", encoding="utf-8")
-    record = judge.judge(FIXTURES / "PINK-ACUTE.yml", check, THRESHOLDS, "PINK-ACUTE", "abc")
+    record = judge.judge(ARENA_RIG, check, THRESHOLDS, "PINK-ACUTE", "abc")
     assert _arena_why(record) == {"LedArena-Main": "LedArena-Main's camera is Camera-Face in rig.yml"}
     late = _arena(tmp_path / "c", GOOD_ARENA + [("LedArena-Main", "error", "", "its part did not finish")])
     assert _arena_why(late) == {"LedArena-Main": "its part did not finish"}
     check = _raw(tmp_path / "d", GOOD_ARENA)
     led_arena.path(check, "LedArena-Main").write_text("device,measure\n", encoding="utf-8")
-    assert "LedArena-Main.csv does not read" in _arena_why(judge.judge(FIXTURES / "PINK-ACUTE.yml", check, THRESHOLDS, "PINK-ACUTE", "abc"))["LedArena-Main"]
+    assert "LedArena-Main.csv does not read" in _arena_why(judge.judge(ARENA_RIG, check, THRESHOLDS, "PINK-ACUTE", "abc"))["LedArena-Main"]
 
 
 def test_a_retest_of_the_led_arena_alone_judges_its_tiles_only(tmp_path):
     # A Check of LedArena-Main alone: raw.csv its header only, the tiles' rows its report.
     check = _raw(tmp_path, [])
     _tiles(check)
-    record = judge.judge(FIXTURES / "PINK-ACUTE.yml", check, THRESHOLDS, "PINK-ACUTE", "abc", ["LedArena-Main"])
+    record = judge.judge(ARENA_RIG, check, THRESHOLDS, "PINK-ACUTE", "abc", ["LedArena-Main"])
     assert record["passed"] and [d["device"] for d in record["devices"]] == ["LedArena-Main"]
 
 
