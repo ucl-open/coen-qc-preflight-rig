@@ -75,6 +75,44 @@ public class TileCheckTests
             Assert.AreEqual(row.SentHarpTime + 2 * 0.02, row.FrameHarpTime, 1e-9, "measured on the SettleFrames-th frame after its send");
         }
         Assert.AreEqual(3, check.Measured);
+        CollectionAssert.AreEqual(new[] { "zone,tile01", "zone,tile02", "zone,tile03" }, check.Zones.Select(z => z.State + "," + z.Tile).ToArray());
+        CollectionAssert.AreEqual(new[] { 16, 16, 16 }, check.Zones.Select(z => z.ZonePixels).ToArray(), "each 4 x 4 tile's hull");
+    }
+
+    [TestMethod]
+    public void APatchBrightWithEveryTileOffIsLeftOutOfTheNextTileAsTheTaskLeavesItOut()
+    {
+        // A 2 x 2 status light at (30, 20) in every frame: counted on the off rows, no lit tile's (coen-av-arena TileMapping.Capture).
+        var steps = new List<TileCheckStep>();
+        var check = new TileCheck(new[] { "tile01", "tile02" }, Threshold, 1);
+        string shown = null;
+        for (long id = 0; !check.Done && id < 100; id++)
+        {
+            var gray = Image(shown, Places);
+            for (int y = 20; y < 22; y++) for (int x = 30; x < 32; x++) gray[y * Width + x] = 200;
+            var step = check.Step(gray, Width, Height, Width, id * 0.02, id);
+            steps.Add(step);
+            if (step.Light != null) shown = step.Light;
+        }
+        var rows = steps.Where(s => s.Row != null).Select(s => s.Row).ToList();
+        CollectionAssert.AreEqual(new[] { 4, 16, 4, 16, 4 }, rows.Select(r => r.PixelsAbove).ToArray());
+        var lit = rows.First(r => r.Tile == "tile01");
+        Assert.AreEqual(3.5, lit.CentroidX, 1e-9);
+        Assert.AreEqual(10 + 20 * 190.0 / (Width * Height), lit.MeanLevel, 1e-9, "the mean over the whole frame");
+        CollectionAssert.AreEqual(new[] { 16, 16 }, check.Zones.Select(z => z.ZonePixels).ToArray());
+    }
+
+    [TestMethod]
+    public void AZoneIsTheHullOfTheTilesPixelsAndALitPixelStaysItsOwnTiles()
+    {
+        // As coen-av-arena's TileMap: tile 1 a 4 x 4 ring, its dark middle in its zone but for the two pixels tile 3 lit
+        // there; tile 2 a 3 x 3 square; tile 4 lit nothing.
+        const int w = 12, h = 12;
+        var labels = new int[w * h];
+        for (int y = 1; y <= 4; y++) for (int x = 1; x <= 4; x++) if (x == 1 || x == 4 || y == 1 || y == 4) labels[y * w + x] = 1;
+        for (int y = 6; y <= 8; y++) for (int x = 6; x <= 8; x++) labels[y * w + x] = 2;
+        labels[2 * w + 2] = labels[3 * w + 3] = 3;
+        CollectionAssert.AreEqual(new[] { 14, 9, 2, 0 }, TileCheck.ZoneCounts(labels, w, h, 4), "a tile with no pixel has no zone");
     }
 
     [TestMethod]
@@ -173,7 +211,8 @@ public class TileCheckTests
         var lines = RunPart("Camera-Overhead", out sent, out completed);
         Assert.IsTrue(completed);
         Assert.AreEqual(TileCheck.Header, lines[0]);
-        CollectionAssert.AreEqual(new[] { "off", "lit", "off", "lit", "off", "lit", "off" }, lines.Skip(1).Select(l => l.Split(',')[0]).ToArray());
+        CollectionAssert.AreEqual(new[] { "off", "lit", "off", "lit", "off", "lit", "off", "zone", "zone", "zone" }, lines.Skip(1).Select(l => l.Split(',')[0]).ToArray());
+        CollectionAssert.AreEqual(new[] { "16", "16", "16" }, lines.Skip(8).Select(l => l.Split(',')[17]).ToArray(), "each tile's zone pixels");
         CollectionAssert.AreEqual(new[] { "16", "16", "16" }, lines.Skip(1).Where(l => l.StartsWith("lit,")).Select(l => l.Split(',')[8]).ToArray());
         Assert.AreEqual(7, sent.Count);
         Assert.AreEqual(0, sent.Last().On.Count, "every tile off at the end");

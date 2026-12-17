@@ -39,13 +39,17 @@ projectorTiming: { renderHz: 240, minFrameRate: 238, maxDroppedFrames: 6, minMat
 microphone: { minBufferFraction: 0.98, minBurstFraction: 0.9, minLevelDb: 3, minUltrasoundDb: 20 }  # buffers per second over 1000 / bufferLengthMs
 # ledArena: each rig.yml tile lit white in turn, the overhead camera's frame measured each time (src\arena.bonsai
 # LedArenaTiles, the check's LedArena-Main.csv), judged by coen_qc_preflight_rig.led_arena; pixels are counted above
-# rig.yml's tileMapping.threshold, as the task's tile mapper counts them. maxOffPixels 0 and maxOverlapPixels 0 are the
-# task's own rule, not guesses: its mapper takes every pixel above the threshold for the tile lit and stops when a later
-# tile lights one an earlier tile took, so any lit pixel with every tile off, or shared by two tiles, fails the task.
+# rig.yml's tileMapping.threshold, a lit tile's leaving out those already above it with every tile off just before, as
+# the task's tile mapper counts them. maxSharedLitFraction and minZoneMedianFraction are the task's own rules and numbers,
+# from coen-av-arena src\TaskLogic\TileMapper.cs (TileMapping.MaxSharedLitFraction 0.05: a tile may share up to 5% of its
+# lit pixels with earlier tiles; MinZoneMedianFraction 0.7: no tile's zone, the hull of its pixels as the task's TileMap
+# makes it, under 70% of the median tile's), so an arena the task maps is not failed for them and one it refuses is.
+# The two must move together: change one, change the other. Light with every tile off is recorded, never failed, as the
+# task leaves those pixels out.
 # minLitPixels (a lit tile's pixels; a dark one has 0) and minSeparationPixels (two tiles' centroids) are guesses until
 # an arena exists (16 Dec 2026): set them from the first run's `tiles` in last.json (BACKLOG).
 # maxPlaceErrorCm: how far a tile may be seen from the place rig.yml's xCm and yCm give it, through the camera's pixels
 # fitted to rig.yml's cm (coen_qc_preflight_rig.led_arena places), so two tiles swapped in the wiring or rig.yml fail.
 # A guess until the arena is seen (17 Dec 2026): half the tiles' 10 cm pitch, so a tile at its neighbour's place fails;
 # set it from the first run's placeErrorCm in last.json.
-ledArena: { minLitPixels: 50, maxOffPixels: 0, maxOverlapPixels: 0, minSeparationPixels: 10, maxPlaceErrorCm: 5 }
+ledArena: { minLitPixels: 50, maxSharedLitFraction: 0.05, minZoneMedianFraction: 0.7, minSeparationPixels: 10, maxPlaceErrorCm: 5 }

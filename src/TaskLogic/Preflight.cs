@@ -335,8 +335,8 @@ public class TakeFor
 
 /// <summary>
 /// One camera frame the LED arena's tile check measured, a row of the check's LedArena-&lt;Entry&gt;.csv (TileCheck.Header):
-/// State off (every tile off) or lit (Tile lit white), or error (Detail says why, nothing measured). Raw numbers only:
-/// coen_qc_preflight_rig.led_arena judges them.
+/// State off (every tile off) or lit (Tile lit white), or error (Detail says why, nothing measured); after the last off
+/// row, one zone row a tile (ZonePixels, nothing else measured). Raw numbers only: coen_qc_preflight_rig.led_arena judges them.
 /// </summary>
 public class TileCheckRow
 {
@@ -351,7 +351,8 @@ public class TileCheckRow
     public int Height { get; set; }
     /// <summary>The image's mean grey level, 0 to 255.</summary>
     public double MeanLevel { get; set; }
-    /// <summary>Pixels above rig.yml's tileMapping.threshold, as the task's tile mapper takes a lit tile's pixels.</summary>
+    /// <summary>Pixels above rig.yml's tileMapping.threshold; on a lit row only those not already above it on the off row
+    /// before, as the task's tile mapper takes a lit tile's pixels.</summary>
     public int PixelsAbove { get; set; }
     /// <summary>Those pixels' centroid, in pixels; NaN with none.</summary>
     public double CentroidX { get; set; }
@@ -365,15 +366,33 @@ public class TileCheckRow
     public int OverlapPixels { get; set; }
     /// <summary>The earlier tile that had most of them; empty with none.</summary>
     public string OverlapTile { get; set; }
+    /// <summary>A zone row's pixels in the tile's zone as the task's TileMap makes it (TileCheck.ZoneCounts); -1 on any other row.</summary>
+    public int ZonePixels { get; set; }
     public string Detail { get; set; }
 
     /// <summary>An error row: nothing measured, why in Detail.</summary>
     public static TileCheckRow Error(string why)
     {
-        return new TileCheckRow { State = "error", Tile = string.Empty, SentHarpTime = double.NaN, FrameHarpTime = double.NaN, FrameId = -1,
+        var row = Empty("error");
+        row.Detail = Regex.Replace(why ?? string.Empty, "[,;\"\\s]+", " ").Trim();
+        return row;
+    }
+
+    /// <summary>A zone row: the tile's zone pixels, nothing else measured.</summary>
+    public static TileCheckRow Zone(string tile, int pixels)
+    {
+        var row = Empty("zone");
+        row.Tile = tile;
+        row.ZonePixels = pixels;
+        return row;
+    }
+
+    static TileCheckRow Empty(string state)
+    {
+        return new TileCheckRow { State = state, Tile = string.Empty, SentHarpTime = double.NaN, FrameHarpTime = double.NaN, FrameId = -1,
                                   Width = -1, Height = -1, MeanLevel = double.NaN, PixelsAbove = -1, CentroidX = double.NaN, CentroidY = double.NaN,
-                                  Left = -1, Top = -1, Right = -1, Bottom = -1, OverlapPixels = -1, OverlapTile = string.Empty,
-                                  Detail = Regex.Replace(why ?? string.Empty, "[,;\"\\s]+", " ").Trim() };
+                                  Left = -1, Top = -1, Right = -1, Bottom = -1, OverlapPixels = -1, OverlapTile = string.Empty, ZonePixels = -1,
+                                  Detail = string.Empty };
     }
 
     static string Number(double value, string format)
@@ -393,7 +412,7 @@ public class TileCheckRow
         {
             State, Tile, Number(SentHarpTime, "F6"), Number(FrameHarpTime, "F6"), Count(FrameId), Count(Width), Count(Height),
             Number(MeanLevel, "0.###"), Count(PixelsAbove), Number(CentroidX, "0.###"), Number(CentroidY, "0.###"),
-            Count(Left), Count(Top), Count(Right), Count(Bottom), Count(OverlapPixels), OverlapTile, Detail,
+            Count(Left), Count(Top), Count(Right), Count(Bottom), Count(OverlapPixels), OverlapTile, Count(ZonePixels), Detail,
         });
     }
 }
@@ -412,18 +431,21 @@ public class TileCheckStep
 /// off, each state measured on the SettleFrames-th frame after it is sent; done after the last tile's off is measured.
 /// So 2 x tiles + 1 states, (2 x tiles + 1) x SettleFrames + 1 frames: 25 tiles at 5 frames each is 256 frames, 5.1 s at
 /// 50 frames a second. It measures only (Bonsai measures), with lib-coen-rigs' LitRegion: each frame's mean level, its
-/// pixels above Threshold with their centroid and bounding box, and on a lit frame the pixels an earlier tile already had
-/// (LitLabels).
+/// pixels above Threshold with their centroid and bounding box, on a lit frame leaving out the pixels already above it on
+/// the off frame before and counting those an earlier tile already had (LitLabels), and once done each tile's zone
+/// (ZoneCounts), all as the task's TileMapping takes them, so the judge can apply the task's own rules.
 /// </summary>
 public class TileCheck
 {
     /// <summary>The check's file's header, TileCheckRow.ToCsv's columns.</summary>
-    public const string Header = "state,tile,sentHarpTime,frameHarpTime,frameId,width,height,meanLevel,pixelsAbove,centroidX,centroidY,left,top,right,bottom,overlapPixels,overlapTile,detail";
+    public const string Header = "state,tile,sentHarpTime,frameHarpTime,frameId,width,height,meanLevel,pixelsAbove,centroidX,centroidY,left,top,right,bottom,overlapPixels,overlapTile,zonePixels,detail";
 
     readonly string[] tiles;
     readonly int threshold;
     readonly int settleFrames;
     LitLabels labels;   // each pixel's first lit tile, 1-based; 0 for none
+    LitRegion background;   // the pixels above the threshold on the last off frame, left out of the next lit tile's
+    TileCheckRow[] zones;
     int width, height;
     int next;           // the tile lit, or to light next
     bool lit;
@@ -451,6 +473,9 @@ public class TileCheck
 
     /// <summary>Gets how many tiles the check lights.</summary>
     public int Count { get { return tiles.Length; } }
+
+    /// <summary>Gets one zone row a tile, in the tiles' order, once done; empty before.</summary>
+    public IList<TileCheckRow> Zones { get { return zones ?? new TileCheckRow[0]; } }
 
     /// <summary>The step after one 8-bit grey frame (<paramref name="stride"/> bytes a row) taken at Harp time
     /// <paramref name="harpTime"/>; the first frame turns every tile off.</summary>
@@ -489,6 +514,8 @@ public class TileCheck
         {
             done = true;
             light = null;
+            var counts = ZoneCounts(labels.ToArray(), width, height, tiles.Length);
+            zones = tiles.Select((t, i) => TileCheckRow.Zone(t, counts[i])).ToArray();
         }
         if (light != null) sentAt = harpTime;
         return new TileCheckStep { Light = light, Row = row };
@@ -496,7 +523,16 @@ public class TileCheck
 
     TileCheckRow Measure(byte[] gray, int stride, double harpTime, long frameId)
     {
-        var region = LitRegion.Above(gray, width, height, stride, threshold);
+        var all = LitRegion.Above(gray, width, height, stride, threshold);
+        var region = all;
+        if (lit)
+        {
+            // As the task's TileMapping.Capture: a pixel already above the threshold on the off frame before is no tile's.
+            var own = (byte[])gray.Clone();
+            for (int y = 0; y < height; y++) for (int x = 0; x < width; x++) if (background.IsLit(x, y)) own[y * stride + x] = 0;
+            region = LitRegion.Above(own, width, height, stride, threshold);
+        }
+        else background = all;
         var overlap = lit ? labels.Add(region, next + 1) : null;
         return new TileCheckRow
         {
@@ -507,7 +543,7 @@ public class TileCheck
             FrameId = frameId,
             Width = width,
             Height = height,
-            MeanLevel = region.MeanLevel,
+            MeanLevel = all.MeanLevel,
             PixelsAbove = region.PixelCount,
             CentroidX = region.CentroidX,
             CentroidY = region.CentroidY,
@@ -517,8 +553,109 @@ public class TileCheck
             Bottom = region.Bottom,
             OverlapPixels = lit ? overlap.Pixels : -1,
             OverlapTile = lit && overlap.MostLabel > 0 ? tiles[overlap.MostLabel - 1] : string.Empty,
+            ZonePixels = -1,
             Detail = string.Empty,
         };
+    }
+
+    /// <summary>
+    /// Each tile's zone pixel count, as coen-av-arena's TileMap makes its zones (TileMap's constructor and Zones; the two
+    /// must move together): a tile's zone is the convex hull of the pixels it took (label i + 1), a taken pixel staying its
+    /// tile's and an untaken one in two hulls going to the tile whose taken pixels' centroid is nearer, the earlier on a tie;
+    /// 0 for a tile that took no pixel.
+    /// </summary>
+    public static int[] ZoneCounts(int[] labels, int width, int height, int count)
+    {
+        var edges = new List<long[]>[count];
+        var sumX = new double[count];
+        var sumY = new double[count];
+        var pixels = new int[count];
+        var box = new int[count][];   // left, top, right, bottom
+        for (int i = 0; i < count; i++) edges[i] = new List<long[]>();
+        for (int y = 0; y < height; y++)
+        {
+            var first = new int[count];
+            var last = new int[count];
+            for (int x = 0; x < width; x++)
+            {
+                int label = labels[y * width + x];
+                if (label == 0) continue;
+                int i = label - 1;
+                if (box[i] == null) box[i] = new[] { x, y, x, y };
+                pixels[i]++;
+                sumX[i] += x;
+                sumY[i] += y;
+                box[i][0] = Math.Min(box[i][0], x);
+                box[i][1] = Math.Min(box[i][1], y);
+                box[i][2] = Math.Max(box[i][2], x);
+                box[i][3] = Math.Max(box[i][3], y);
+                if (last[i] == 0) first[i] = x + 1;
+                last[i] = x + 1;
+            }
+            for (int i = 0; i < count; i++)
+            {
+                if (last[i] == 0) continue;
+                edges[i].Add(new long[] { first[i] - 1, y });
+                if (last[i] != first[i]) edges[i].Add(new long[] { last[i] - 1, y });
+            }
+        }
+        var cx = new double[count];
+        var cy = new double[count];
+        for (int i = 0; i < count; i++) if (pixels[i] > 0) { cx[i] = sumX[i] / pixels[i]; cy[i] = sumY[i] / pixels[i]; }
+        Func<int, int, int, double> distance = (i, x, y) => (x - cx[i]) * (x - cx[i]) + (y - cy[i]) * (y - cy[i]);
+        var zone = (int[])labels.Clone();
+        for (int i = 0; i < count; i++)
+        {
+            if (box[i] == null) continue;
+            var hull = Hull(edges[i]);
+            for (int y = box[i][1]; y <= box[i][3]; y++)
+            {
+                for (int x = box[i][0]; x <= box[i][2]; x++)
+                {
+                    int at = y * width + x;
+                    if (labels[at] != 0 || !Inside(hull, x, y)) continue;
+                    int owner = zone[at];
+                    if (owner == 0 || distance(i, x, y) < distance(owner - 1, x, y)) zone[at] = i + 1;
+                }
+            }
+        }
+        var counts = new int[count];
+        foreach (var label in zone) if (label > 0) counts[label - 1]++;
+        return counts;
+    }
+
+    static long Cross(long[] o, long[] a, long x, long y)
+    {
+        return (a[0] - o[0]) * (y - o[1]) - (a[1] - o[1]) * (x - o[0]);
+    }
+
+    // The convex hull (Andrew's monotone chain), as TileMap.Hull.
+    static List<long[]> Hull(List<long[]> points)
+    {
+        var sorted = points.OrderBy(p => p[0]).ThenBy(p => p[1]).ToList();
+        if (sorted.Count < 3) return sorted;
+        var hull = new List<long[]>();
+        foreach (var pass in new[] { sorted, Enumerable.Reverse(sorted).ToList() })
+        {
+            int start = hull.Count;
+            foreach (var p in pass)
+            {
+                while (hull.Count >= start + 2 && Cross(hull[hull.Count - 2], hull[hull.Count - 1], p[0], p[1]) <= 0) hull.RemoveAt(hull.Count - 1);
+                hull.Add(p);
+            }
+            hull.RemoveAt(hull.Count - 1);
+        }
+        return hull;
+    }
+
+    // On or inside the hull, as TileMap.Inside.
+    static bool Inside(List<long[]> hull, long x, long y)
+    {
+        for (int k = 0; k < hull.Count; k++)
+        {
+            if (Cross(hull[k], hull[(k + 1) % hull.Count], x, y) < 0) return false;
+        }
+        return true;
     }
 }
 
@@ -527,7 +664,7 @@ public class TileCheck
 /// arena's camera sees it. From the check's start, the arena's frames (LedFrame.FromTiles against its entry, each tile
 /// white; LedFrame.Off) for its Commands, in TileCheck's order, each state measured SettleFrames (rig.yml's
 /// tileMapping.settleFrames) camera frames after it is sent, against rig.yml's tileMapping.threshold; every row written
-/// to the check's &lt;arena&gt;.csv (LedArena-Main.csv, TileCheck.Header), then the file closed and the output completed with
+/// to the check's &lt;arena&gt;.csv (LedArena-Main.csv, TileCheck.Header), each tile's zone row last, then the file closed and the output completed with
 /// every tile off. Its file holds one error row, and the output completes, when rig.yml's arena watches another camera
 /// than Camera, when a frame cannot be read, or at LimitSeconds (55, inside the check's 60 s part deadline) with every tile
 /// off. Bonsai measures: nothing here judges a tile.
@@ -574,16 +711,8 @@ public class CheckTiles
             writer.WriteLine(TileCheck.Header);
             var ended = false;
             TileCheck core = null;
-            Action finish = () =>
-            {
-                lock (gate)
-                {
-                    if (ended) return;
-                    ended = true;
-                    writer.Dispose();
-                }
-                observer.OnCompleted();
-            };
+            // Every frame is sent under the gate and only before the end, so a late timer's every-tile-off can never be
+            // followed by a tile a frame lit, and the output never has two senders at once.
             // An error row and the end, every tile off first when the check may have lit one.
             Action<string, bool> fail = (why, off) =>
             {
@@ -591,9 +720,11 @@ public class CheckTiles
                 {
                     if (ended) return;
                     writer.WriteLine(TileCheckRow.Error(why).ToCsv());
+                    if (off) observer.OnNext(LedFrame.Off);
+                    ended = true;
+                    writer.Dispose();
                 }
-                if (off) observer.OnNext(LedFrame.Off);
-                finish();
+                observer.OnCompleted();
             };
             if (settings == null || settings.TileMapping == null)
             {
@@ -622,6 +753,7 @@ public class CheckTiles
             {
                 TileCheckStep step = null;
                 string why = null;
+                var end = false;
                 lock (gate)
                 {
                     if (ended) return;
@@ -631,17 +763,22 @@ public class CheckTiles
                         var gray = LitRegion.Gray(frame.Item1, out width, out height, out stride);
                         step = core.Step(gray, width, height, stride, frame.Item2, frame.Item3);
                         if (step.Row != null) writer.WriteLine(step.Row.ToCsv());
+                        foreach (var zone in core.Zones) writer.WriteLine(zone.ToCsv());
                     }
                     catch (Exception error) { why = error.Message; }
+                    if (why == null)
+                    {
+                        if (step.Light != null)
+                            observer.OnNext(step.Light.Length == 0 ? LedFrame.Off : LedFrame.FromTiles(settings, step.Light, 255, 255, 255));
+                        if (core.Done)
+                        {
+                            ended = end = true;
+                            writer.Dispose();
+                        }
+                    }
                 }
-                if (why != null)
-                {
-                    fail(camera + "'s frame was not measured: " + why, true);
-                    return;
-                }
-                if (step.Light != null)
-                    observer.OnNext(step.Light.Length == 0 ? LedFrame.Off : LedFrame.FromTiles(settings, step.Light, 255, 255, 255));
-                if (core.Done) finish();
+                if (why != null) fail(camera + "'s frame was not measured: " + why, true);
+                else if (end) observer.OnCompleted();
             }, observer.OnError, () => fail(camera + "'s frames ended", true));
             return new CompositeDisposable(watched, timer, Disposable.Create(() =>
             {
