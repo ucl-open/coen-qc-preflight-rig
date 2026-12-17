@@ -58,6 +58,7 @@ ledArena:
     portName: COM11
     baudRate: 115200
     ledCount: 400
+    brightness: 10
     camera: Camera-Overhead
     tracking: { threshold: 60, mouseIsDark: true, minAreaPixels: 200 }
     tileMapping: { threshold: 128, settleFrames: 5 }
