@@ -48,8 +48,9 @@ MAX_NAMED = 4  # more tiles off their place than this: a row or column wrong, wh
 MIN_FIT_TILES = 5  # an affine map has 3 unknowns an axis, so 3 tiles fit exactly; 5 leave 4 after one is dropped, still one over
 
 
-def places(seen: dict[str, tuple[float, float]], centres: dict[str, tuple[float, float]], limit: float) -> tuple[dict, list[str]]:
-    """Each lit tile's place error in cm, and the problems naming tiles off their place. seen: each lit tile's centroid in
+def places(seen: dict[str, tuple[float, float]], centres: dict[str, tuple[float, float]], limit: float) -> tuple[dict, list[str], dict]:
+    """Each lit tile's place error in cm, the problems naming tiles off their place, and the camera's view the fit found
+    (`view`), {} with no fit. seen: each lit tile's centroid in
     pixels; centres: every rig.yml tile's (xCm, yCm). The camera's pixels are fitted to rig.yml's cm by least squares over
     an affine map (any scale, rotation, mirror or tilt of the camera). A tile's error is its distance from where the other
     tiles put it: its leave-one-out residual (e / (1 - h), h its leverage), so a far-off tile cannot pull the fit onto
@@ -63,11 +64,11 @@ def places(seen: dict[str, tuple[float, float]], centres: dict[str, tuple[float,
         at.setdefault(centre, []).append(tile)
     if shared := [ts for ts in at.values() if len(ts) > 1]:
         return {}, [f"rig.yml puts {' and '.join(ts)} at one centre ({centres[ts[0]][0]:g}, {centres[ts[0]][1]:g} cm)"
-                    for ts in shared]
+                    for ts in shared], {}
     if np.linalg.matrix_rank(np.array(list(centres.values())) - np.mean(list(centres.values()), axis=0)) < 2:
-        return {}, ["rig.yml's tile centres (xCm, yCm) lie on one line: the tiles' places cannot be checked"]
+        return {}, ["rig.yml's tile centres (xCm, yCm) lie on one line: the tiles' places cannot be checked"], {}
     if len(names) < MIN_FIT_TILES:
-        return {}, [f"{len(names)} tiles lit with a centroid: {MIN_FIT_TILES} are needed to check their places against rig.yml's"]
+        return {}, [f"{len(names)} tiles lit with a centroid: {MIN_FIT_TILES} are needed to check their places against rig.yml's"], {}
     px = np.array([[*seen[t], 1.0] for t in names])
     cm = np.array([centres[t] for t in names])
     keep = list(range(len(names)))
@@ -86,12 +87,12 @@ def places(seen: dict[str, tuple[float, float]], centres: dict[str, tuple[float,
     errors = {t: round(float(e), 2) for t, e in zip(names, error)}
     if left_out[worst] > limit:
         return errors, [f"no fit of the camera's view was found that places over half the tiles within maxPlaceErrorCm "
-                        f"({limit:g} cm) of their rig.yml places: check the layout row by row"]
+                        f"({limit:g} cm) of their rig.yml places: check the layout row by row"], {}
     bad = [i for i in range(len(names)) if error[i] > limit]
     if len(bad) > MAX_NAMED:
         return errors, [f"{len(bad)} tiles are not where rig.yml puts them, starting with "
                         f"{', '.join(names[i] for i in bad[:MAX_NAMED])}; with this many wrong the names may be the wrong "
-                        "ones: check the layout row by row"]
+                        "ones: check the layout row by row"], view(fit)
     problems = []
     partner = {}  # two tiles each seen at the other's place
     for i in bad:
@@ -104,14 +105,26 @@ def places(seen: dict[str, tuple[float, float]], centres: dict[str, tuple[float,
             problems.append(f"{names[i]} seen {error[i]:.1f} cm from its place")
         elif i < partner[i]:
             problems.append(f"{names[i]} and {names[partner[i]]} look swapped")
-    return errors, problems
+    return errors, problems, view(fit)
+
+
+def view(fit) -> dict:
+    """The camera's view of the floor by a fit of `places` (pixels to rig.yml's cm), for a person to read: cameraRotationDeg,
+    the way rig.yml's x axis (along the floor from its lower left corner) points in the image as shown, in degrees
+    counterclockwise from the image's rightward (0 a camera square to the floor, 180 one turned round); mirrored, whether
+    rig.yml's y axis is clockwise of its x axis in the image, so the floor is seen as in a mirror. A mirrored view is either
+    a mirrored camera image or a mirrored layout (in the wiring or rig.yml): recorded, never failed, as a camera may be set
+    to mirror. A whole-arena flip or turn in the wiring or rig.yml looks the same as a turned or mirrored camera."""
+    axes = np.linalg.inv(fit[:2].T)  # pixels a cm along rig.yml's x (column 0) and y (column 1); the image's y is down
+    turn = math.degrees(math.atan2(-axes[1, 0], axes[0, 0]))
+    return {"cameraRotationDeg": round(turn if turn > -180 else 180.0, 1), "mirrored": bool(np.linalg.det(axes) > 0)}
 
 
 def verdict(device, limits: dict, check: Path, raw: dict | None = None) -> tuple[str, dict]:
     """("", what was seen) when every rig.yml tile lit, alone and in its own place, else why not, naming each tile that
     failed. device: the plan's LedArena entry (its settings the rig.yml entry); raw: its raw.csv measures, where the lib
     writes an error row for a part that did not finish. What was seen: `lit`, the count, `offPixels`, the most pixels
-    above the threshold with every tile off, and `tiles`, each {tile, lit, pixelsAbove, centroidX, centroidY,
+    above the threshold with every tile off, `cameraRotationDeg` and `mirrored` (`view`, None with no fit), and `tiles`, each {tile, lit, pixelsAbove, centroidX, centroidY,
     overlapPixels, overlapTile, placeErrorCm} in rig.yml's order, placeErrorCm (`places`) None for a tile not placed."""
     if raw and "error" in raw:
         return raw["error"][1] or raw["error"][0] or "failed", {}
@@ -145,10 +158,11 @@ def verdict(device, limits: dict, check: Path, raw: dict | None = None) -> tuple
     seen = {t["tile"]: (t["centroidX"], t["centroidY"]) for t in each
             if t["lit"] and t["centroidX"] is not None and t["centroidY"] is not None}
     centres = {name: (tile.x_cm, tile.y_cm) for name, tile in device.settings.tiles.items()}
-    errors, misplaced = places(seen, centres, limits["maxPlaceErrorCm"])
+    errors, misplaced, seen_as = places(seen, centres, limits["maxPlaceErrorCm"])
     for t in each:
         t["placeErrorCm"] = errors.get(t["tile"])
-    found = {"lit": sum(t["lit"] for t in each), "offPixels": max((p for p, _ in offs), default=0), "tiles": each}
+    found = {"lit": sum(t["lit"] for t in each), "offPixels": max((p for p, _ in offs), default=0),
+             "cameraRotationDeg": seen_as.get("cameraRotationDeg"), "mirrored": seen_as.get("mirrored"), "tiles": each}
     problems = []
     if dark := [t["tile"] for t in each if not t["lit"]]:
         problems.append(f"{found['lit']} of {len(tiles)} tiles lit; dark: {', '.join(dark)} "

@@ -135,7 +135,7 @@ def _tiles(check, lit=None, places=None, off_pixels=0, off_after=None, camera=No
 
     arena = rig.load(FIXTURES / "PINK-ACUTE.yml").led_arena["main"]
     lit, places, off_after = lit or {}, places or {}, off_after or {}
-    camera = camera or (lambda x, y: (x * 10, y * 10))
+    camera = camera or (lambda x, y: (x * 10, 500 - y * 10))  # square to the floor, the image's y down
     blank = dict.fromkeys(led_arena.COLUMNS, "")
     rows, t = [], 0.0
 
@@ -188,7 +188,8 @@ def test_an_arena_that_works_passes(tmp_path):
     assert [d["device"] for d in record["devices"]] == ARENA + ["LedArena-Main"]
     arena = record["devices"][-1]
     assert (arena["lit"], arena["offPixels"], len(arena["tiles"])) == (25, 0, 25)
-    assert arena["tiles"][0] == {"tile": "tile01", "lit": True, "pixelsAbove": 300, "centroidX": 50.0, "centroidY": 50.0,
+    assert (arena["cameraRotationDeg"], arena["mirrored"]) == (0.0, False)
+    assert arena["tiles"][0] == {"tile": "tile01", "lit": True, "pixelsAbove": 300, "centroidX": 50.0, "centroidY": 450.0,
                                  "overlapPixels": 0, "overlapTile": "", "placeErrorCm": 0.0}
     json.dumps(record)  # the record's JSON takes every value
 
@@ -265,13 +266,17 @@ def test_tiles_off_at_the_corners_cannot_pull_the_fit_onto_themselves(tmp_path):
     assert _arena_why(record) == {"LedArena-Main": "tile01 seen 6.4 cm from its place; tile25 seen 27.8 cm from its place"}
 
 
-@pytest.mark.parametrize("camera", [
-    lambda x, y: (360 + 8 * (x * np.cos(0.5) - y * np.sin(0.5)), 40 + 8 * (x * np.sin(0.5) + y * np.cos(0.5))),  # rotated
-    lambda x, y: (600 - 11 * x, 30 + 11 * y),  # mirrored
-    lambda x, y: (40 + 10 * x, 520 - 10 * y),  # rig.yml's y up the floor, the camera's down
-], ids=["rotated", "mirrored", "flipped"])
-def test_a_rotated_or_mirrored_camera_passes_and_still_names_a_swap(tmp_path, camera):
-    assert _arena(tmp_path / "good", GOOD_ARENA, camera=camera)["passed"]
+@pytest.mark.parametrize("camera,seen_as", [
+    (lambda x, y: (200 + 8 * (x * np.cos(0.5) - y * np.sin(0.5)), 500 - 8 * (x * np.sin(0.5) + y * np.cos(0.5))), (28.6, False)),
+    (lambda x, y: (600 - 10 * x, 520 - 10 * y), (180.0, True)),  # mirrored left to right
+    (lambda x, y: (600 - 10 * x, 30 + 10 * y), (180.0, False)),  # turned round
+    (lambda x, y: (40 + 10 * x, 30 + 10 * y), (0.0, True)),  # mirrored top to bottom
+], ids=["turned", "mirrored", "turned-round", "flipped"])
+def test_a_turned_or_mirrored_camera_passes_records_its_view_and_still_names_a_swap(tmp_path, camera, seen_as):
+    # A mirrored view (a mirrored camera image, or a mirrored layout) is recorded, never failed.
+    good = _arena(tmp_path / "good", GOOD_ARENA, camera=camera)
+    assert good["passed"]
+    assert (good["devices"][-1]["cameraRotationDeg"], good["devices"][-1]["mirrored"]) == seen_as
     swapped = _arena(tmp_path / "swapped", GOOD_ARENA, camera=camera, places={"tile03": (45, 25), "tile15": (25, 5)})
     assert _arena_why(swapped) == {"LedArena-Main": "tile03 and tile15 look swapped"}
 
@@ -287,10 +292,10 @@ def test_places_need_distinct_rig_yml_centres():
 
     seen = {f"t{n}": (10.0 * n, 10.0 * (n % 3)) for n in range(6)}
     same = {f"t{n}": (5.0 * n, 0.0 if n else 5.0) for n in range(6)} | {"t1": (0.0, 5.0)}
-    assert led_arena.places(seen, same, 5) == ({}, ["rig.yml puts t0 and t1 at one centre (0, 5 cm)"])
+    assert led_arena.places(seen, same, 5) == ({}, ["rig.yml puts t0 and t1 at one centre (0, 5 cm)"], {})
     line = {f"t{n}": (5.0 * n, 5.0) for n in range(6)}
     assert led_arena.places(seen, line, 5) == ({}, ["rig.yml's tile centres (xCm, yCm) lie on one line: the tiles' places "
-                                                    "cannot be checked"])
+                                                    "cannot be checked"], {})
 
 
 def test_many_tiles_off_their_place_say_the_names_may_be_wrong(tmp_path):
@@ -314,8 +319,8 @@ def test_tiles_scattered_against_rig_yml_fail_whole_naming_none():
     centres = {f"t{n}": (10.0 * (n % 5), 10.0 * (n // 5)) for n in range(25)}
     rng = np.random.default_rng(1)
     seen = {t: tuple(rng.uniform(0, 500, 2)) for t in centres}
-    errors, problems = led_arena.places(seen, centres, 5)
-    assert len(errors) == 25 and problems == [NO_FIT]
+    errors, problems, seen_as = led_arena.places(seen, centres, 5)
+    assert len(errors) == 25 and problems == [NO_FIT] and seen_as == {}
 
 
 def test_a_fit_not_found_says_only_that_none_was_found(tmp_path):
