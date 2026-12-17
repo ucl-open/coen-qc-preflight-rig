@@ -44,6 +44,7 @@ def _number(row: dict, key: str) -> float | None:
     return None if math.isnan(value) else value
 
 
+MAX_NAMED = 4  # more tiles off their place than this: a row or column wrong, where the fit may blame the right ones
 MIN_FIT_TILES = 5  # an affine map has 3 unknowns an axis, so 3 tiles fit exactly; 5 leave 4 after one is dropped, still one over
 
 
@@ -87,6 +88,10 @@ def places(seen: dict[str, tuple[float, float]], centres: dict[str, tuple[float,
         return errors, [f"no fit of the camera's view was found that places over half the tiles within maxPlaceErrorCm "
                         f"({limit:g} cm) of their rig.yml places: check the layout row by row"]
     bad = [i for i in range(len(names)) if error[i] > limit]
+    if len(bad) > MAX_NAMED:
+        return errors, [f"{len(bad)} tiles are not where rig.yml puts them, starting with "
+                        f"{', '.join(names[i] for i in bad[:MAX_NAMED])}; with this many wrong the names may be the wrong "
+                        "ones: check the layout row by row"]
     problems = []
     partner = {}  # two tiles each seen at the other's place
     for i in bad:

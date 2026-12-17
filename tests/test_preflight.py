@@ -293,6 +293,16 @@ def test_places_need_distinct_rig_yml_centres():
                                                     "cannot be checked"])
 
 
+def test_many_tiles_off_their_place_say_the_names_may_be_wrong(tmp_path):
+    # Rows 1 and 2 swapped: the fit can blame the wrong row, so past four tiles the message says so.
+    tiles = rig.load(FIXTURES / "PINK-ACUTE.yml").led_arena["main"].tiles
+    places = {f"tile{n:02d}": (tiles[f"tile{n:02d}"].x_cm, 15) for n in range(1, 6)} | \
+             {f"tile{n:02d}": (tiles[f"tile{n:02d}"].x_cm, 5) for n in range(6, 11)}
+    why = _arena_why(_arena(tmp_path, GOOD_ARENA, places=places))["LedArena-Main"]
+    assert re.fullmatch(r"\d+ tiles are not where rig.yml puts them, starting with tile\d\d, tile\d\d, tile\d\d, tile\d\d; with "
+                        r"this many wrong the names may be the wrong ones: check the layout row by row", why), why
+
+
 NO_FIT = ("no fit of the camera's view was found that places over half the tiles within maxPlaceErrorCm (5 cm) of their "
           "rig.yml places: check the layout row by row")
 
