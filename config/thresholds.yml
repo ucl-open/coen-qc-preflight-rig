@@ -44,4 +44,8 @@ microphone: { minBufferFraction: 0.98, minBurstFraction: 0.9, minLevelDb: 3, min
 # tile lights one an earlier tile took, so any lit pixel with every tile off, or shared by two tiles, fails the task.
 # minLitPixels (a lit tile's pixels; a dark one has 0) and minSeparationPixels (two tiles' centroids) are guesses until
 # an arena exists (16 Dec 2026): set them from the first run's `tiles` in last.json (BACKLOG).
-ledArena: { minLitPixels: 50, maxOffPixels: 0, maxOverlapPixels: 0, minSeparationPixels: 10 }
+# maxPlaceErrorCm: how far a tile may be seen from the place rig.yml's xCm and yCm give it, through the camera's pixels
+# fitted to rig.yml's cm (coen_qc_preflight_rig.led_arena places), so two tiles swapped in the wiring or rig.yml fail.
+# A guess until the arena is seen (17 Dec 2026): half the tiles' 10 cm pitch, so a tile at its neighbour's place fails;
+# set it from the first run's placeErrorCm in last.json.
+ledArena: { minLitPixels: 50, maxOffPixels: 0, maxOverlapPixels: 0, minSeparationPixels: 10, maxPlaceErrorCm: 5 }
