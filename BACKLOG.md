@@ -4,7 +4,7 @@ History is in `git log`.
 
 ## Open
 
-- The arena preflight (`src\arena.bonsai`) is on lib-coen-rigs 2.2.0 and has never run on hardware. Run it on PINK-ACUTE: it has never run on hardware, and the arena's `rig.yml` is not on the share yet (the test fixture's ports and serials are invented).
+- The arena preflight (`src\arena.bonsai`) has never run on hardware. Run it on PINK-ACUTE once its `rig.yml` (on the share since 17 Dec 2026, a draft with 8 CHANGE-MEs) is filled in at the rig (the test fixture's ports and serials are invented).
 - Run the bbox preflight on a rig: it has not run on one since the rig lists (16 Nov 2026). The dome preflight has not run headless (a dome run opens the projector full screen).
 - A dome stop can be held in BonVision's teardown (`ReplaySubject<OpenTK.Matrix4>` Unsubscribe under the draw chain, GREEN-DOME-2, 15 Nov 2026); `EndAfterStop` ends Bonsai 2 s after the stop meanwhile. Wants full stacks of a held stop (`GraceSeconds` 0 in a scratch copy).
 - Thresholds set on a rig.
