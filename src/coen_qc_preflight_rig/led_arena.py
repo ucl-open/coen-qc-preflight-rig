@@ -8,7 +8,8 @@ then each rig.yml tile lit alone at rig.yml's ledArena brightness, the tiles sta
 between D and the dimmest tile's peak (at most 254). Then it sends every tile off and each tile white and off again in
 rig.yml's order at that brightness, as the task's tile mapper does, and measures each state on the
 tileMapping.settleFrames-th camera frame from the first after the arena said it showed it (its Arduino's Bitmask shown
-line; shownHarpTime that frame's; a check of 18 Dec 2026 before that, UNCONFIRMED_COLUMNS, counted from the send, is
+line naming the frame sent, its number shownFrame; shownHarpTime that frame's; a check of 18 to 19 Dec 2026 that took
+any such line, UNPAIRED_COLUMNS, and one of 18 Dec 2026 before that, UNCONFIRMED_COLUMNS, counted from the send, are
 still judged): one row each of the check's `<device>.csv` (COLUMNS, Preflight.cs
 TileCheck.Header), `search` rows first, then `off` or `lit` (with its tile, each with the brightness, T, D and the tile's
 peak), then a `zone` row a tile, or an `error` row saying why nothing more was measured (no brightness up to 255 showed
@@ -36,11 +37,13 @@ from pathlib import Path
 
 import numpy as np
 
-COLUMNS = ("state", "tile", "sentHarpTime", "shownHarpTime", "frameHarpTime", "frameId", "width", "height", "meanLevel",
-           "pixelsAbove", "centroidX", "centroidY", "left", "top", "right", "bottom", "overlapPixels", "overlapTile",
-           "zonePixels", "brightness", "threshold", "darkLevel", "peak", "detail")
+COLUMNS = ("state", "tile", "sentHarpTime", "shownHarpTime", "shownFrame", "frameHarpTime", "frameId", "width", "height",
+           "meanLevel", "pixelsAbove", "centroidX", "centroidY", "left", "top", "right", "bottom", "overlapPixels",
+           "overlapTile", "zonePixels", "brightness", "threshold", "darkLevel", "peak", "detail")
+# A check's file of 18 to 19 Dec 2026 that took any Bitmask shown line after the send as the send's, its frame unrecorded.
+UNPAIRED_COLUMNS = tuple(c for c in COLUMNS if c != "shownFrame")
 # A check's file of 18 Dec 2026 before the arena's confirmation was waited for: settleFrames counted from the send.
-UNCONFIRMED_COLUMNS = tuple(c for c in COLUMNS if c != "shownHarpTime")
+UNCONFIRMED_COLUMNS = tuple(c for c in UNPAIRED_COLUMNS if c != "shownHarpTime")
 # A check's file before 18 Dec 2026, its pixels counted above rig.yml's tileMapping.threshold, with no search.
 OLD_COLUMNS = tuple(c for c in UNCONFIRMED_COLUMNS if c not in ("brightness", "threshold", "darkLevel", "peak"))
 
@@ -51,11 +54,11 @@ def path(check: Path, device: str) -> Path:
 
 
 def read(file: Path) -> list[dict]:
-    """The rows as written (COLUMNS, or an older check's OLD_COLUMNS); raises ValueError for a file that is not the tile
-    check's, OSError for none."""
+    """The rows as written (COLUMNS, or an older check's UNPAIRED_COLUMNS, UNCONFIRMED_COLUMNS or OLD_COLUMNS); raises
+    ValueError for a file that is not the tile check's, OSError for none."""
     with open(file, newline="", encoding="utf-8-sig") as f:
         reader = csv.DictReader(f)
-        if tuple(reader.fieldnames or ()) not in (COLUMNS, UNCONFIRMED_COLUMNS, OLD_COLUMNS):
+        if tuple(reader.fieldnames or ()) not in (COLUMNS, UNPAIRED_COLUMNS, UNCONFIRMED_COLUMNS, OLD_COLUMNS):
             raise ValueError(f"its header is {','.join(reader.fieldnames or ())}, not the tile check's")
         return list(reader)
 

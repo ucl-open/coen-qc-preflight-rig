@@ -44,22 +44,32 @@ public class TileCheckTests
         return gray;
     }
 
-    // Every step until the check is done, a frame each 20 ms. The arena shows the last state sent at its brightness, and says
-    // so (Shown), lag frames after the frame it was sent on, before the next frame's step: from the next frame with lag 0;
-    // never with lag -1. patch, when given, marks each frame (a light with every tile off).
-    static List<TileCheckStep> Run(TileCheck check, Dictionary<string, int[]> places, Func<string, int, int> level, Action<byte[]> patch, int lag)
+    // The arena's number for the first state sent: the piece's frame numbers go on from frames shown before the check, and
+    // the Bitmask shown line carries their low 16 bits, so the check's numbers wrap past 65535 to 0.
+    const int First = 65530;
+
+    // Every step until the check is done, a frame each 20 ms. A line for frame First - 1 comes before the first frame (a
+    // frame shown before the check, no state's). The arena shows the last state sent at its brightness, and says so
+    // (Shown, its next frame number), lag frames after the frame it was sent on, before the next frame's step: from the
+    // next frame with lag 0; never with lag -1. With stale, a late repeat of the line for the frame before comes on the
+    // frame after each send, before the send's own. patch, when given, marks each frame (a light with every tile off).
+    static List<TileCheckStep> Run(TileCheck check, Dictionary<string, int[]> places, Func<string, int, int> level, Action<byte[]> patch, int lag, bool stale = false)
     {
         var steps = new List<TileCheckStep>();
         string shown = null, sent = null;
         int brightness = RigBrightness, sentBrightness = RigBrightness;
-        long showAt = -1;
+        long showAt = -1, staleAt = -1;
+        var number = First - 1;
+        check.Shown(number);
         for (long id = 0; !check.Done && id < 50000; id++)
         {
+            if (id == staleAt) check.Shown(number);
             if (id == showAt)
             {
                 shown = sent;
                 brightness = sentBrightness;
-                check.Shown();
+                number = (number + 1) % TileCheck.FrameNumbers;
+                check.Shown(number);
             }
             var gray = Image(shown, brightness, places, level);
             if (patch != null) patch(gray);
@@ -70,6 +80,7 @@ public class TileCheckTests
                 sent = step.Light;
                 sentBrightness = step.Brightness;
                 showAt = lag < 0 ? -1 : id + 1 + lag;
+                staleAt = stale ? id + 1 : -1;
             }
         }
         return steps;
@@ -135,15 +146,19 @@ public class TileCheckTests
     }
 
     [DataTestMethod]
-    [DataRow(0, 2, DisplayName = "shown by the next frame")]
-    [DataRow(3, 2, DisplayName = "shown 3 frames late, longer than settleFrames")]
-    [DataRow(12, 5, DisplayName = "shown 12 frames late: a brightness packet, the frame and the show at 150 Hz")]
-    public void EachStateIsMeasuredSettleFramesAfterTheArenaSaysItShowedItNotAfterTheSend(int lag, int settle)
+    [DataRow(0, 2, false, DisplayName = "shown by the next frame")]
+    [DataRow(3, 2, false, DisplayName = "shown 3 frames late, longer than settleFrames")]
+    [DataRow(12, 5, false, DisplayName = "shown 12 frames late: a brightness packet, the frame and the show at 150 Hz")]
+    [DataRow(3, 2, true, DisplayName = "shown 3 frames late, a late line for the frame before coming first: not this send's")]
+    [DataRow(0, 2, true, DisplayName = "shown by the next frame, a late line for the frame before just ahead of it")]
+    public void EachStateIsMeasuredSettleFramesAfterTheArenaSaysItShowedItNotAfterTheSend(int lag, int settle, bool stale)
     {
         // PINK-ACUTE, 18 Dec 2026: settleFrames counted from the send measured tile01, the first tile lit after the all-off
-        // frame carrying a new brightness, before the arena showed it, so it read dim at every brightness.
+        // frame carrying a new brightness, before the arena showed it, so it read dim at every brightness. Only the line
+        // naming the send's own frame (the one after the last heard) shows it: a line counted, whatever frame it named,
+        // would let a late line for the frame before start the count before this frame was shown.
         var check = new TileCheck(Three, RigBrightness, settle);
-        var steps = Run(check, Places, Gains(3, 3, 3), null, lag);
+        var steps = Run(check, Places, Gains(3, 3, 3), null, lag, stale);
         Assert.IsTrue(check.Done);
         Assert.AreEqual(16, check.Brightness, "every tile dim at 10 (peak 40), every tile seen at 16 (peak 58)");
         var search = steps.Where(s => s.Row != null && s.Row.State == "search" && s.Row.Tile != "").Select(s => s.Row).ToList();
@@ -154,6 +169,8 @@ public class TileCheckTests
             Assert.AreEqual(row.SentHarpTime + (lag + 1) * 0.02, row.ShownHarpTime, 1e-9, row.State + " " + row.Tile);
             Assert.AreEqual(row.SentHarpTime + (lag + settle) * 0.02, row.FrameHarpTime, 1e-9, row.State + " " + row.Tile);
         }
+        CollectionAssert.AreEqual(Enumerable.Range(0, rows.Count).Select(i => (First + i) % TileCheck.FrameNumbers).ToArray(), rows.Select(r => r.ShownFrame).ToArray(),
+                                  "each row's own frame, one after the other, past 65535 to 0");
         CollectionAssert.AreEqual(new[] { 16, 16, 16 }, Pass(steps).Where(r => r.State == "lit").Select(r => r.PixelsAbove).ToArray());
     }
 
@@ -161,17 +178,16 @@ public class TileCheckTests
     public void AStateTheArenaNeverSaysItShowedEndsTheCheckInAnErrorRowWithEveryTileOff()
     {
         // The arena's .Data not given to the check, or its lines lost: no state is measured unconfirmed. A line before the
-        // first send is no state's.
+        // first send (Run's, for frame First - 1) is no state's.
         var check = new TileCheck(Three, RigBrightness, 2) { Arena = "LedArena-Main", ShownSeconds = 1.01 };
         Assert.AreEqual(3, new TileCheck(Three, RigBrightness, 2).ShownSeconds, "longer than the piece's own 2 s wait for each answer");
-        check.Shown();
         var steps = Run(check, Places, Lit, null, -1);
         Assert.IsTrue(check.Done);
         Assert.AreEqual(1 + 50 + 1, steps.Count, "the first frame's send, then 1 s of frames at 50 Hz waiting, then the one after");
         Assert.IsTrue(steps.All(s => s.Row == null), "nothing measured");
         var error = check.Closing.Single();
         Assert.AreEqual("error", error.State);
-        Assert.AreEqual("LedArena-Main did not say it showed the frame sent at Harp time 0.000 within 1.01 s: no Bitmask shown line from its Arduino came on LedArena-Main.Data which each state waits for before its settleFrames are counted (the search at brightness 10 had reached tile 0 of 3) check that the workflow gives CheckTiles LedArena-Main.Data and the arena's USB cable", error.Detail);
+        Assert.AreEqual("LedArena-Main did not say it showed the frame sent at Harp time 0.000 within 1.01 s: no Bitmask shown line for frame 65530 (the one after frame 65529 the last it said it showed before the send) from its Arduino came on LedArena-Main.Data which each state waits for before its settleFrames are counted (the search at brightness 10 had reached tile 0 of 3) check that the workflow gives CheckTiles LedArena-Main.Data that nothing else sends LedArena-Main.Commands during the check and the arena's USB cable", error.Detail);
         CollectionAssert.AreEqual(new[] { "", "" }, steps.Where(s => s.Light != null).Select(s => s.Light).ToArray(), "every tile off, sent, then every tile off again");
         Assert.AreEqual(RigBrightness, steps.Last().Brightness);
     }
@@ -348,10 +364,11 @@ public class TileCheckTests
 
     // The part as the workflow runs it: the arena's frames for its Commands, the tile its first LED names shown at the
     // brightness in force (a frame's own, 0 keeping it) from the camera frame on which its Arduino's Bitmask shown, frame N
-    // line on LedArena-Main.Data says so, lag frames after the one it was sent on (never when confirm is false); a new
-    // brightness's answer, Brightness B, a frame before it, as the piece passes both on; every row in the check's
-    // LedArena-Main.csv, then every tile off and the end.
-    static string[] RunPart(string camera, Func<string, int, int> level, out List<LedFrame> sent, out bool completed, int lag, bool confirm)
+    // line on LedArena-Main.Data says so, lag frames after the one it was sent on (never when confirm is false), N going on
+    // from frame 7, shown before the check; a new brightness's answer, Brightness B, a frame before it, as the piece passes
+    // both on; with stale, a late repeat of the line for the frame before on the frame after each send; every row in the
+    // check's LedArena-Main.csv, then every tile off and the end.
+    static string[] RunPart(string camera, Func<string, int, int> level, out List<LedFrame> sent, out bool completed, int lag, bool confirm, bool stale = false)
     {
         var folder = Path.Combine(Path.GetTempPath(), "TileCheckTests", Guid.NewGuid().ToString("N")) + Path.DirectorySeparatorChar;
         Directory.CreateDirectory(folder);
@@ -360,7 +377,7 @@ public class TileCheckTests
         var lines = new Subject<string>();
         string shown = null, held = null;
         int brightness = RigBrightness, heldBrightness = RigBrightness;
-        long showAt = -1, number = 0, at = 0;
+        long showAt = -1, staleAt = -1, number = 7, at = 0;
         var commands = new List<LedFrame>();
         var done = false;
         var check = new CheckStarted { Id = "20261216-120000", Folder = folder, Devices = new[] { "LedArena-Main" }, Kinds = new[] { "ledArena" } };
@@ -371,11 +388,13 @@ public class TileCheckTests
                 held = f.On.Count == 0 ? "" : arena.Tiles.First(t => f.On[t.Value.FirstLed]).Key;
                 if (f.Brightness != 0) heldBrightness = f.Brightness;
                 showAt = confirm ? at + 1 + lag : -1;
+                staleAt = stale ? at + 1 : -1;
             }, () => done = true))
         {
-            lines.OnNext("ARDUINO :: MSG - Bitmask shown, frame 7");  // a frame shown before the check: no state's
+            lines.OnNext("ARDUINO :: MSG - Bitmask shown, frame " + number);  // a frame shown before the check: no state's
             for (at = 0; !done && at < 5000; at++)
             {
+                if (at == staleAt) lines.OnNext("ARDUINO :: MSG - Bitmask shown, frame " + number);
                 if (at == showAt - 1 && heldBrightness != brightness) lines.OnNext("ARDUINO :: MSG - Brightness " + heldBrightness);
                 if (at == showAt)
                 {
@@ -398,13 +417,15 @@ public class TileCheckTests
         return line.Split(',')[Array.IndexOf(TileCheck.Header.Split(','), name)];
     }
 
-    [TestMethod]
-    public void ThePartSearchesLightsEachTileWritesItsRowsAndEndsWithEveryTileOffAtRigYmlsBrightness()
+    [DataTestMethod]
+    [DataRow(false, DisplayName = "each frame's line once")]
+    [DataRow(true, DisplayName = "a late line for the frame before after each send: not the send's")]
+    public void ThePartSearchesLightsEachTileWritesItsRowsAndEndsWithEveryTileOffAtRigYmlsBrightness(bool stale)
     {
         // Every tile dim at rig.yml's 10 (peak 40), so the search goes on to 16 (peak 58): T 34.
         List<LedFrame> sent;
         bool completed;
-        var lines = RunPart("Camera-Overhead", Gains(3, 3, 3), out sent, out completed, 3, true);
+        var lines = RunPart("Camera-Overhead", Gains(3, 3, 3), out sent, out completed, 3, true, stale);
         Assert.IsTrue(completed);
         Assert.AreEqual(TileCheck.Header, lines[0]);
         var states = lines.Skip(1).Select(l => l.Split(',')[0]).ToArray();
@@ -419,6 +440,10 @@ public class TileCheckTests
             Assert.AreEqual(sentAt + 4 * 0.02, double.Parse(Column(line, "shownHarpTime"), System.Globalization.CultureInfo.InvariantCulture), 1e-6, "shown 3 frames late: " + line);
             Assert.AreEqual(sentAt + 5 * 0.02, double.Parse(Column(line, "frameHarpTime"), System.Globalization.CultureInfo.InvariantCulture), 1e-6, "the 2nd frame from it: " + line);
         }
+        var measured = lines.Skip(1).Where(l => !l.StartsWith("zone,")).ToList();
+        CollectionAssert.AreEqual(Enumerable.Range(8, measured.Count).Select(n => n.ToString()).ToArray(), measured.Select(l => Column(l, "shownFrame")).ToArray(),
+                                  "each row's own frame, on from frame 7 before the check");
+        Assert.IsTrue(lines.Where(l => l.StartsWith("zone,")).All(l => Column(l, "shownFrame") == ""), "a zone row's is empty");
         Assert.AreEqual("40", Column(lines[2], "peak"), "tile01 at rig.yml's brightness");
         Assert.AreEqual("10", Column(lines[2], "brightness"));
         Assert.AreEqual(1 + 1 + 1 + 2 * 3 + 1 + 2 * 3 + 1, sent.Count, "every tile off, tile01 at 10, every tile off at 16, the search at 16, every tile off, the pass, every tile off at 10");
