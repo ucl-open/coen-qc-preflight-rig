@@ -130,7 +130,7 @@ GOOD_ARENA = [(d, m, v, "") for d in ARENA[:4] for m, v in (("messages", "120"),
 # every tile peaking 199 to 255 at 64, so the search finds brightness 64 and threshold 156.
 SEARCH = {"brightness": "64", "threshold": "156", "darkLevel": "112"}
 # Each shape of LedArena-Main.csv the judge reads (led_arena.read).
-SHAPES = {"confirmed": led_arena.COLUMNS, "unconfirmed": led_arena.UNCONFIRMED_COLUMNS, "older": led_arena.OLD_COLUMNS}
+SHAPES = {"confirmed": led_arena.COLUMNS, "unpaired": led_arena.UNPAIRED_COLUMNS, "unconfirmed": led_arena.UNCONFIRMED_COLUMNS, "older": led_arena.OLD_COLUMNS}
 
 
 def _tiles(check, lit=None, places=None, off_pixels=0, off_after=None, camera=None, extra=(), overlap=None, zones=None,
@@ -163,7 +163,7 @@ def _tiles(check, lit=None, places=None, off_pixels=0, off_after=None, camera=No
     def frame(state, tile="", pixels=0, at=None):
         nonlocal t
         t += 0.1
-        row = blank | {"state": state, "tile": tile, "sentHarpTime": f"{t - 0.1:.6f}", "shownHarpTime": f"{t - 0.08:.6f}",
+        row = blank | {"state": state, "tile": tile, "sentHarpTime": f"{t - 0.1:.6f}", "shownHarpTime": f"{t - 0.08:.6f}", "shownFrame": str(len(rows) + 8),
                        "frameHarpTime": f"{t:.6f}", "width": "720", "height": "540", "meanLevel": "12.5", "pixelsAbove": str(pixels)}
         if not old:
             row |= SEARCH | ({"peak": "230"} if state == "lit" else {})
@@ -209,9 +209,10 @@ def test_the_arena_plans_its_counted_devices_and_its_led_arena():
 
 @pytest.mark.parametrize("shape,levels,peak", [
     ("confirmed", (64, 156, 112), 230),  # the brightness, threshold and dark level the check's search found
+    ("unpaired", (64, 156, 112), 230),  # a check of 18 to 19 Dec 2026 that took any Bitmask shown line still judges
     ("unconfirmed", (64, 156, 112), 230),  # a check of 18 Dec 2026 that counted settleFrames from the send still judges
     ("older", (None, None, None), None),  # a check before 18 Dec 2026, which recorded none, still judges
-], ids=["searched", "unconfirmed-check", "older-check"])
+], ids=["searched", "unpaired-check", "unconfirmed-check", "older-check"])
 def test_an_arena_that_works_passes(tmp_path, shape, levels, peak):
     record = _arena(tmp_path, GOOD_ARENA, shape=shape)
     assert record["passed"], record

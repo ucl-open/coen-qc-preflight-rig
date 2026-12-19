@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
@@ -351,6 +352,9 @@ public class TileCheckRow
     /// <summary>The Harp time of the first frame after the arena said it had shown the state's LED frame (its Arduino's
     /// Bitmask shown line on the arena's .Data), from which SettleFrames are counted.</summary>
     public double ShownHarpTime { get; set; }
+    /// <summary>The arena's number for the state's LED frame as its Bitmask shown line echoed it (the LedArena piece's
+    /// frame number, low 16 bits: 0 to 65535), the one confirmation paired with the send (TileCheck.Shown); -1 for none.</summary>
+    public int ShownFrame { get; set; }
     /// <summary>The Harp time of the frame measured, the SettleFrames-th from ShownHarpTime's.</summary>
     public double FrameHarpTime { get; set; }
     public long FrameId { get; set; }
@@ -397,12 +401,13 @@ public class TileCheckRow
     }
 
     /// <summary>A search row: the frame's mean level and the brightness shown; DarkLevel and Peak the search sets.</summary>
-    public static TileCheckRow Search(string tile, double sentHarpTime, double shownHarpTime, double frameHarpTime, long frameId, int width, int height, double meanLevel, int brightness)
+    public static TileCheckRow Search(string tile, double sentHarpTime, double shownHarpTime, int shownFrame, double frameHarpTime, long frameId, int width, int height, double meanLevel, int brightness)
     {
         var row = Empty("search");
         row.Tile = tile ?? string.Empty;
         row.SentHarpTime = sentHarpTime;
         row.ShownHarpTime = shownHarpTime;
+        row.ShownFrame = shownFrame;
         row.FrameHarpTime = frameHarpTime;
         row.FrameId = frameId;
         row.Width = width;
@@ -423,7 +428,7 @@ public class TileCheckRow
 
     static TileCheckRow Empty(string state)
     {
-        return new TileCheckRow { State = state, Tile = string.Empty, SentHarpTime = double.NaN, ShownHarpTime = double.NaN, FrameHarpTime = double.NaN, FrameId = -1,
+        return new TileCheckRow { State = state, Tile = string.Empty, SentHarpTime = double.NaN, ShownHarpTime = double.NaN, ShownFrame = -1, FrameHarpTime = double.NaN, FrameId = -1,
                                   Width = -1, Height = -1, MeanLevel = double.NaN, PixelsAbove = -1, CentroidX = double.NaN, CentroidY = double.NaN,
                                   Left = -1, Top = -1, Right = -1, Bottom = -1, OverlapPixels = -1, OverlapTile = string.Empty, ZonePixels = -1,
                                   Brightness = -1, Threshold = -1, DarkLevel = -1, Peak = -1, Detail = string.Empty };
@@ -444,7 +449,7 @@ public class TileCheckRow
     {
         return string.Join(",", new[]
         {
-            State, Tile, Number(SentHarpTime, "F6"), Number(ShownHarpTime, "F6"), Number(FrameHarpTime, "F6"), Count(FrameId), Count(Width), Count(Height),
+            State, Tile, Number(SentHarpTime, "F6"), Number(ShownHarpTime, "F6"), Count(ShownFrame), Number(FrameHarpTime, "F6"), Count(FrameId), Count(Width), Count(Height),
             Number(MeanLevel, "0.###"), Count(PixelsAbove), Number(CentroidX, "0.###"), Number(CentroidY, "0.###"),
             Count(Left), Count(Top), Count(Right), Count(Bottom), Count(OverlapPixels), OverlapTile, Count(ZonePixels),
             Count(Brightness), Count(Threshold), Count(DarkLevel), Count(Peak), Detail,
@@ -522,7 +527,8 @@ public static class TileCheckSpots
 /// mapper lights the tiles (coen-arena-localization TileMapper.cs TileMapping; the two must move together), each state
 /// measured on the SettleFrames-th frame from the first after the arena said it showed it (Shown: its Arduino's Bitmask
 /// shown line, which comes once the brightness packet a new brightness needs, the frame and the LEDs' update are all done,
-/// about 20 ms after the send and more at a new brightness), so SettleFrames covers only the camera's own delay; a state
+/// about 20 ms after the send and more at a new brightness; paired with the send by its frame number, see Shown), so
+/// SettleFrames covers only the camera's own delay; a state
 /// the arena has not said it showed within ShownSeconds of camera time stops the check (Closing then holds one error row,
 /// its last command every tile off at rig.yml's brightness). First the task's search for a brightness and threshold: every
 /// tile off, its dark level D (TileCheckSpots.DarkLevel: the lowest grey level with no spot of MinSpotPixels above it); then
@@ -542,7 +548,7 @@ public static class TileCheckSpots
 public class TileCheck
 {
     /// <summary>The check's file's header, TileCheckRow.ToCsv's columns.</summary>
-    public const string Header = "state,tile,sentHarpTime,shownHarpTime,frameHarpTime,frameId,width,height,meanLevel,pixelsAbove,centroidX,centroidY,left,top,right,bottom,overlapPixels,overlapTile,zonePixels,brightness,threshold,darkLevel,peak,detail";
+    public const string Header = "state,tile,sentHarpTime,shownHarpTime,shownFrame,frameHarpTime,frameId,width,height,meanLevel,pixelsAbove,centroidX,centroidY,left,top,right,bottom,overlapPixels,overlapTile,zonePixels,brightness,threshold,darkLevel,peak,detail";
 
     /// <summary>The brightnesses the search may light the tiles at, dimmest first, as the task's TileMapping.Ladder; it starts
     /// at rig.yml's and takes only those above it.</summary>
@@ -558,6 +564,9 @@ public class TileCheck
     /// the LedArena piece waits for each answer (its ReplySeconds, 2 s), which stops the workflow itself on a board that
     /// does not answer, so this ends only a check that does not hear the answers (its .Data not given to CheckTiles).</summary>
     public const double DefaultShownSeconds = 3;
+
+    /// <summary>How many frame numbers a Bitmask shown line can carry: the piece's frame number's low 16 bits.</summary>
+    public const int FrameNumbers = 65536;
 
     readonly string[] tiles;
     readonly int rigBrightness;
@@ -585,6 +594,9 @@ public class TileCheck
     double sentAt;      // the Harp time of the frame the last send was made on
     bool awaiting;      // the last send not yet said shown by the arena
     double shownAt = double.NaN;    // the Harp time of the first frame after the arena said so
+    int heard = -1;     // the frame number of the last Bitmask shown line heard, -1 before the first
+    int awaited = -1;   // the frame number the last send waits for, -1 for any (no line heard before it)
+    int shownFrame = -1;    // the frame number that confirmed the last send, -1 before
 
     /// <summary>The check of <paramref name="tiles"/>, its search starting at rig.yml's <paramref name="rigBrightness"/>, with the
     /// task's PeakMargin and MinSpotPixels.</summary>
@@ -623,14 +635,30 @@ public class TileCheck
     /// <summary>Gets whether the last state sent waits for the arena to say it showed it.</summary>
     public bool Awaiting { get { return awaiting; } }
 
-    /// <summary>The arena said it showed a frame (its Arduino's Bitmask shown line): the state sent last is shown, and its
-    /// SettleFrames count from the next camera frame. Nothing when no state waits for it (a line from before the first send,
-    /// or one more than the sends).</summary>
-    public void Shown()
+    /// <summary>Gets the frame number the last send waits for (0 to 65535), or -1 when it takes the first line heard.</summary>
+    public int Awaited { get { return awaited; } }
+
+    /// <summary>
+    /// The arena said it showed frame <paramref name="frame"/> (its Arduino's Bitmask shown line, the number it echoes,
+    /// 0 to 65535). Only the line for the frame the last send became shows it, and its SettleFrames count from the next
+    /// camera frame; any other line is ignored (a line before the first send, a late or repeated line for an earlier
+    /// frame, or one for a frame something else sent). The send's frame is the one after the last line heard before it:
+    /// the LedArena piece numbers every frame it writes one after the other (lib-coen-rigs LedArenaLink.WriteFrame),
+    /// writes one packet at a time (a keep-alive or brightness packet carries no frame number), stops the workflow on an
+    /// answer out of order, and this check sends a state only once the one before was shown, so the next frame the piece
+    /// writes is this send's while nothing else sends the arena's Commands during the check (src\arena.bonsai: nothing
+    /// does; a frame that did would be missed here and the check stops at ShownSeconds naming the frame it waited for).
+    /// A send with no line heard before it (a check's first, as a rule) takes the first line heard after it.
+    /// </summary>
+    public void Shown(int frame)
     {
-        if (!awaiting || done) return;
+        if (frame < 0 || frame >= FrameNumbers) throw new ArgumentOutOfRangeException("frame", frame, "TileCheck: a Bitmask shown line's frame number is 0 to 65535.");
+        var paired = awaiting && !done && (awaited < 0 || frame == awaited);
+        heard = frame;
+        if (!paired) return;
         awaiting = false;
         frames = 0;
+        shownFrame = frame;
     }
 
     /// <summary>Gets whether every state has been measured, or the search stopped.</summary>
@@ -688,9 +716,10 @@ public class TileCheck
         if (awaiting)
         {
             if (harpTime - sentAt <= ShownSeconds) return new TileCheckStep();
+            var which = awaited < 0 ? string.Empty : string.Format(Preflight.Invariant, " for frame {0} (the one after frame {1}, the last it said it showed before the send)", awaited, (awaited + FrameNumbers - 1) % FrameNumbers);
             return Stop(null, harpTime, string.Format(Preflight.Invariant,
-                "{0} did not say it showed the frame sent at Harp time {1:F3} within {2:0.###} s: no Bitmask shown line from its Arduino came on {0}.Data, which each state waits for before its settleFrames are counted ({3}); check that the workflow gives CheckTiles {0}.Data, and the arena's USB cable",
-                Arena, sentAt, ShownSeconds, Progress));
+                "{0} did not say it showed the frame sent at Harp time {1:F3} within {2:0.###} s: no Bitmask shown line{4} from its Arduino came on {0}.Data, which each state waits for before its settleFrames are counted ({3}); check that the workflow gives CheckTiles {0}.Data, that nothing else sends {0}.Commands during the check, and the arena's USB cable",
+                Arena, sentAt, ShownSeconds, Progress, which));
         }
         if (frames == 0) shownAt = harpTime;
         if (++frames < settleFrames) return new TileCheckStep();
@@ -719,8 +748,10 @@ public class TileCheck
     {
         sentAt = harpTime;
         shownAt = double.NaN;
+        shownFrame = -1;
         frames = 0;
         awaiting = !done;
+        awaited = heard < 0 ? -1 : (heard + 1) % FrameNumbers;
         return new TileCheckStep { Light = light, Brightness = brightness, Row = row };
     }
 
@@ -731,7 +762,7 @@ public class TileCheck
         var frame = Packed(gray, stride);
         long sum = 0;
         foreach (var level in frame) sum += level;
-        var row = TileCheckRow.Search(lit ? tiles[searched] : string.Empty, sentAt, shownAt, harpTime, frameId, width, height, (double)sum / frame.Length, Brightness);
+        var row = TileCheckRow.Search(lit ? tiles[searched] : string.Empty, sentAt, shownAt, shownFrame, harpTime, frameId, width, height, (double)sum / frame.Length, Brightness);
         if (lit)
         {
             lit = false;
@@ -831,6 +862,7 @@ public class TileCheck
             Tile = lit ? tiles[next] : string.Empty,
             SentHarpTime = sentAt,
             ShownHarpTime = shownAt,
+            ShownFrame = shownFrame,
             FrameHarpTime = harpTime,
             FrameId = frameId,
             Width = width,
@@ -962,7 +994,8 @@ public class TileCheck
 /// and a threshold (halfway between the dark level and the dimmest tile's peak; rig.yml's tileMapping.threshold is not
 /// read), then each tile measured at them; each state measured on the SettleFrames-th (rig.yml's tileMapping.settleFrames)
 /// camera frame from the first after the arena said it showed it (each line its Arduino sends, on the arena's .Data: the
-/// Bitmask shown line, LedArenaLink.FrameShown), not from the send, as the LED map calibration (coen-qc-calibrate-led-map
+/// Bitmask shown line, LedArenaLink.FrameShown, paired with the send by the frame number it echoes, TileCheck.Shown,
+/// recorded as shownFrame), not from the send, as the LED map calibration (coen-qc-calibrate-led-map
 /// LedSweep) waits; every row written to the check's &lt;arena&gt;.csv (LedArena-Main.csv, TileCheck.Header), the
 /// search's first, each tile's zone row last, then the file closed and the output completed with every tile off at rig.yml's
 /// brightness. Its file ends in one error row, and the output completes, when no brightness shows every tile (the tiles
@@ -1062,13 +1095,18 @@ public class CheckTiles
                 fail(error.Message, false);
                 return Disposable.Empty;
             }
-            // The arena's Bitmask shown lines, counted without the gate: the piece sends each line under its own lock, and a
-            // frame is sent into it (its lock taken) under the gate, so taking the gate here could deadlock the two. Each
-            // camera frame hands the core the lines come since the last, before its step.
-            long shownLines = 0, handed = 0;
+            // The frame numbers of the arena's Bitmask shown lines, queued without the gate (ConcurrentQueue takes no lock):
+            // the piece sends each line under its own lock, and a frame is sent into it (its lock taken) under the gate, so
+            // taking the gate here could deadlock the two. Each camera frame hands the core the numbers come since the last,
+            // in order, before its step; the core pairs them with its sends (TileCheck.Shown).
+            var shownFrames = new ConcurrentQueue<int>();
             var replies = lines.Subscribe(line =>
             {
-                if (line != null && line.StartsWith(LedArenaLink.FrameShown, StringComparison.Ordinal)) Interlocked.Increment(ref shownLines);
+                int number;
+                if (line != null && line.StartsWith(LedArenaLink.FrameShown, StringComparison.Ordinal) &&
+                    int.TryParse(line.Substring(LedArenaLink.FrameShown.Length), NumberStyles.None, Preflight.Invariant, out number) &&
+                    number < TileCheck.FrameNumbers)
+                    shownFrames.Enqueue(number);
             }, error => fail(device.Name + ".Data failed: " + error.Message, true));
             var timer = Observable.Timer(limit).Subscribe(_ =>
             {
@@ -1086,12 +1124,8 @@ public class CheckTiles
                     if (ended) return;
                     try
                     {
-                        var said = Interlocked.Read(ref shownLines);
-                        if (said > handed)
-                        {
-                            handed = said;
-                            core.Shown();
-                        }
+                        int number;
+                        while (shownFrames.TryDequeue(out number)) core.Shown(number);
                         int width, height, stride;
                         var gray = LitRegion.Gray(frame.Item1, out width, out height, out stride);
                         step = core.Step(gray, width, height, stride, frame.Item2, frame.Item3);
