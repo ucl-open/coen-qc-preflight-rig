@@ -31,11 +31,11 @@ camera sees them.
 """
 
 import csv
-import itertools
 import math
 from pathlib import Path
 
 import numpy as np
+from coen_rigs.devices.led_arena_fit import apply, fit_places
 
 COLUMNS = ("state", "tile", "sentHarpTime", "shownHarpTime", "shownFrame", "frameHarpTime", "frameId", "width", "height",
            "meanLevel", "pixelsAbove", "centroidX", "centroidY", "left", "top", "right", "bottom", "overlapPixels",
@@ -73,59 +73,21 @@ def _number(row: dict, key: str) -> float | None:
 
 MAX_NAMED = 4  # more tiles off their place than this: a row or column wrong, where the fit may blame the right ones
 MIN_FIT_TILES = 5  # an affine map has 3 unknowns an axis, so 3 tiles fit exactly; 5 leave 4 after one is dropped, still one over
-MIN_SPREAD = 0.05  # tiles fit in two dimensions only if their spread across their main line is this share of their spread along it
-# The consensus counts a tile within this share of maxPlaceErrorCm (2.5 cm of 5), not the whole: within the whole limit,
-# one map stretched across the floor takes in a row shifted one tile with its right neighbours, and wins on count over the
-# true map (18 Dec 2026: row 1 one tile to the right with tile06 dark, and simulated arenas turned up to 8 degrees, lens
-# distortion, noise and up to 7 tiles dark: of 3000 wrong layouts, 167 not named right at the whole limit, 6 at half,
-# 133 with no consensus). The tiles it misses are
-# taken back at the whole limit, so a tile a lens bends at the floor's edge is still judged at the whole limit.
-CONSENSUS_SHARE = 0.5
-CONSENSUS_TRIPLES = 5000  # at most this many triples of tiles are tried for the consensus (all 2300 of a 5 x 5 floor)
-
-
-def _on_a_line(points) -> bool:
-    """Whether the points lie on or near one line, so an affine fit to them is undetermined or ill-conditioned."""
-    spread = np.linalg.svd(np.asarray(points, float) - np.mean(points, axis=0), compute_uv=False)
-    return len(spread) < 2 or spread[1] <= MIN_SPREAD * spread[0]
-
-
-def consensus(px: np.ndarray, cm: np.ndarray, limit: float) -> list[int]:
-    """The most tiles one affine map places within `limit` of their rig.yml places, of the maps fixed exactly by each
-    triple of tiles (ties to the smaller summed error), as app-rig-control's led_map.consensus and the task's
-    ArenaCoordinates.Consensus find theirs (the three must agree; `places` gives it CONSENSUS_SHARE of its limit, where
-    theirs take the whole, 18 Dec 2026): where `places` starts, so wrong tiles with the leverage
-    to bend a least-squares fit (a corner swapped with the far corner, a row shifted with tiles dark) cannot. px: each lit
-    tile's centroid in pixels with a 1 after it; cm: its rig.yml centre. Every tile when no triple fixes a map."""
-    n = len(px)
-    triples = np.array(list(itertools.combinations(range(n), 3)), dtype=int)
-    if len(triples) > CONSENSUS_TRIPLES:
-        triples = triples[np.random.default_rng(0).choice(len(triples), CONSENSUS_TRIPLES, replace=False)]
-    systems = px[triples]  # (m, 3, 3): each triple's pixel centroids
-    fixed = np.abs(np.linalg.det(systems)) > 1e-9 * np.abs(px).max() ** 2
-    if not fixed.any():
-        return list(range(n))
-    maps = np.linalg.solve(systems[fixed], cm[triples[fixed]])  # (m, 3, 2): pixels to cm
-    errors = np.linalg.norm(np.einsum("ij,mjk->mik", px, maps) - cm, axis=2)  # (m, n)
-    inside = errors <= limit
-    score = inside.sum(axis=1) - np.where(inside, errors, 0).sum(axis=1) / (limit * n + 1)
-    return [int(i) for i in np.flatnonzero(inside[int(np.argmax(score))])]
 
 
 def places(seen: dict[str, tuple[float, float]], centres: dict[str, tuple[float, float]], limit: float) -> tuple[dict, list[str], dict]:
     """Each lit tile's place error in cm, the problems naming tiles off their place, and the camera's view the fit found
     (`view`), {} with no fit. seen: each lit tile's centroid in pixels; centres: every rig.yml tile's (xCm, yCm). The
-    camera's pixels are fitted to rig.yml's cm by least squares over an affine map (any scale, rotation, mirror or tilt of
-    the camera), as app-rig-control's led_map.robust_fit and the task's ArenaCoordinates fit theirs (the three must agree).
-    The fitting starts from the most tiles one map through three of them places within CONSENSUS_SHARE of
-    `limit` (`consensus`), with every tile the least-squares fit of those places within `limit` taken back, until
-    they settle: a wrong tile cannot bend the
-    start, however much leverage it has. Then a kept tile's error is its distance from where the other kept tiles put it,
-    its leave-one-out residual (e / (1 - h), h its leverage), and while the worst is over `limit` that tile is dropped and
-    the rest refitted, keeping more than half the tiles; a tile not kept is judged by the fit of those kept. When the
-    dropping stops at half the tiles with a kept tile still off, no fit was found and the check fails whole, naming no
-    tile, as nothing then says which tiles are right. Tiles fitted on or near one line (MIN_SPREAD), in rig.yml or as the
-    camera saw them, fix no fit: no errors, a problem saying the places cannot be checked, and no view."""
+    camera's pixels are fitted to rig.yml's cm over an affine map (any scale, rotation, mirror or tilt of the camera) by
+    lib-coen-rigs' coen_rigs.devices.led_arena_fit.fit_places, the fit app-rig-control's LED map also calls (decided 19 Dec
+    2026: one shared fit). It starts from the most tiles one map through three of them places within half `limit`, with
+    every tile the fit of those places within `limit` taken back, so a wrong tile cannot bend the start however much
+    leverage it has; then a kept tile's error is its distance from where the other kept tiles put it, and while the worst
+    is over `limit` that tile is dropped and the rest refitted, keeping more than half the tiles; a tile not kept is judged
+    by the fit of those kept. A kept tile the others cannot judge (they lie on one line without it) has no error (None)
+    and is not named. When the dropping stops at half the tiles with a kept tile still off, no fit was found and the check
+    fails whole, naming no tile, as nothing then says which tiles are right. Tiles fitted on or near one line, in rig.yml
+    or as the camera saw them, fix no fit: no errors, a problem saying the places cannot be checked, and no view."""
     names = [t for t in centres if t in seen]
     at: dict[tuple[float, float], list[str]] = {}
     for tile, centre in centres.items():
@@ -137,39 +99,17 @@ def places(seen: dict[str, tuple[float, float]], centres: dict[str, tuple[float,
         return {}, ["rig.yml's tile centres (xCm, yCm) lie on one line: the tiles' places cannot be checked"], {}
     if len(names) < MIN_FIT_TILES:
         return {}, [f"{len(names)} tiles lit with a centroid: {MIN_FIT_TILES} are needed to check their places against rig.yml's"], {}
-    px = np.array([[*seen[t], 1.0] for t in names])
-    cm = np.array([centres[t] for t in names])
-    keep = list(range(len(names)))
-    floor = max(MIN_FIT_TILES - 1, len(names) // 2 + 1)
-
-    def flat(tiles) -> bool:
-        return _on_a_line(cm[tiles]) or _on_a_line(px[tiles, :2])
-
-    agreed = consensus(px, cm, CONSENSUS_SHARE * limit)
-    if len(agreed) >= floor and not flat(agreed):
-        for _ in range(3):  # every tile the fit of the agreed places within the limit, until they settle
-            near = [int(i) for i in np.flatnonzero(
-                np.linalg.norm(px @ np.linalg.lstsq(px[agreed], cm[agreed], rcond=None)[0] - cm, axis=1) <= limit)]
-            if len(near) < floor or near == agreed or flat(near):
-                break
-            agreed = near
-        keep = agreed
-    while True:
-        if flat(keep):
-            return {}, [f"the {len(keep)} lit tiles fitted lie on one line, in rig.yml or as the camera saw them: their "
-                        "places and the camera's view cannot be checked"], {}
-        fit = np.linalg.lstsq(px[keep], cm[keep], rcond=None)[0]
-        leverage = np.einsum("ij,jk,ik->i", px[keep], np.linalg.pinv(px[keep].T @ px[keep]), px[keep])
-        left_out = np.linalg.norm(cm[keep] - px[keep] @ fit, axis=1) / np.maximum(1 - leverage, 1e-9)
-        worst = int(np.argmax(left_out))
-        if left_out[worst] <= limit or len(keep) <= floor:
-            break
-        del keep[worst]
-    put = px @ fit  # where the fit puts each tile's centroid, in rig.yml's cm
-    error = np.linalg.norm(cm - put, axis=1)
-    error[keep] = left_out
-    errors = {t: round(float(e), 2) for t, e in zip(names, error)}
-    if left_out[worst] > limit:
+    source = np.array([seen[t] for t in names], float)
+    cm = np.array([centres[t] for t in names], float)
+    try:
+        h, _, error, over = fit_places(source, cm, limit, "affine")
+    except ValueError:  # the lit tiles fitted lie on or near one line, in rig.yml or as the camera saw them
+        return {}, [f"the {len(names)} lit tiles fitted lie on one line, in rig.yml or as the camera saw them: their "
+                    "places and the camera's view cannot be checked"], {}
+    fit = h[:2].T  # pixels (with a 1 after them) to rig.yml's cm, 3 x 2
+    put = apply(h, source)  # where the fit puts each tile's centroid, in rig.yml's cm
+    errors = {t: None if math.isnan(e) else round(float(e), 2) for t, e in zip(names, error)}
+    if over:
         return errors, [f"no fit of the camera's view was found that places over half the tiles within maxPlaceErrorCm "
                         f"({limit:g} cm) of their rig.yml places: check the layout row by row"], {}
     bad = [i for i in range(len(names)) if error[i] > limit]
