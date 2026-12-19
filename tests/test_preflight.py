@@ -323,7 +323,7 @@ ROW_BY_ROW = "; with this many wrong the names may be the wrong ones: check the 
      {"tile01": 6.36, "tile25": 27.83}),
 ], ids=["two-apart", "neighbours", "far-corners", "row-shifted", "row-shifted-one-dark", "one-wrong", "corners-off"])
 def test_tiles_off_their_place_are_named_by_where_the_others_put_them(tmp_path, camera, places, why, errors):
-    # The fit starts from the most tiles one affine map through three of them places (led_arena.consensus), then drops the
+    # The fit starts from the most tiles one affine map through three of them places (led_arena_fit.consensus), then drops the
     # worst by its leave-one-out residual, so wrong tiles cannot bend it, however the camera is turned. None: a dark tile.
     dark = {t: 0 for t, at in places.items() if at is None}
     record = _arena(tmp_path, GOOD_ARENA, places={t: at for t, at in places.items() if at is not None}, camera=camera, lit=dark)
@@ -410,6 +410,21 @@ def test_lit_tiles_on_one_line_cannot_have_their_places_checked(tmp_path, lit_ti
     assert (arena["cameraRotationDeg"], arena["mirrored"]) == (None, None)
     assert all(t["placeErrorCm"] is None for t in arena["tiles"])
     json.dumps(record)
+
+
+def test_a_lit_tile_the_others_cannot_judge_has_no_place_error(tmp_path):
+    # Row 1's first four tiles and tile07 lit: without tile07 the others lie on one line and fix no fit, so nothing can say
+    # where tile07 belongs (lib-coen-rigs led_arena_fit gives NaN, before 19 Dec 2026 the preflight's own fit about 0 cm).
+    # Its placeErrorCm is null and it is not named, wherever it is seen; the four on the line are still judged.
+    lit_tiles = ["tile01", "tile02", "tile03", "tile04", "tile07"]
+    lit = {f"tile{n:02d}": 0 for n in range(1, 26) if f"tile{n:02d}" not in lit_tiles}
+    for places in ({}, {"tile07": (35, 25)}):
+        record = _arena(tmp_path / str(len(places)), GOOD_ARENA, lit=lit, places=places)
+        why = _arena_why(record)["LedArena-Main"]
+        assert why.startswith("5 of 25 tiles lit; dark: ") and "place" not in why and "line" not in why, why
+        found = {t["tile"]: t["placeErrorCm"] for t in record["devices"][-1]["tiles"] if t["tile"] in lit_tiles}
+        assert found == {"tile01": 0.0, "tile02": 0.0, "tile03": 0.0, "tile04": 0.0, "tile07": None}
+        json.dumps(record, allow_nan=False)
 
 
 def test_too_few_lit_tiles_to_check_their_places_says_so(tmp_path):
