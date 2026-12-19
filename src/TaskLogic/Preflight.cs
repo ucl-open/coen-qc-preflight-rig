@@ -8,6 +8,7 @@ using System.Reactive.Disposables;
 using System.Reactive.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using Bonsai;
 using Bonsai.Harp;
 using CoenRigs.Core;
@@ -335,8 +336,11 @@ public class TakeFor
 
 /// <summary>
 /// One camera frame the LED arena's tile check measured, a row of the check's LedArena-&lt;Entry&gt;.csv (TileCheck.Header):
-/// State off (every tile off) or lit (Tile lit white), or error (Detail says why, nothing measured); after the last off
-/// row, one zone row a tile (ZonePixels, nothing else measured). Raw numbers only: coen_qc_preflight_rig.led_arena judges them.
+/// first the search's rows, State search (Tile empty with every tile off, else that tile lit white alone; Brightness the
+/// brightness shown, DarkLevel and a lit tile's Peak, nothing counted above a threshold); then the pass at the brightness
+/// and threshold found, State off (every tile off) or lit (Tile lit white), each with Brightness, Threshold, DarkLevel and a
+/// lit tile's search Peak; after the last off row, one zone row a tile (ZonePixels, nothing else measured); or error (Detail
+/// says why, nothing measured). Raw numbers only: coen_qc_preflight_rig.led_arena judges them.
 /// </summary>
 public class TileCheckRow
 {
@@ -344,15 +348,18 @@ public class TileCheckRow
     public string Tile { get; set; }
     /// <summary>The Harp time of the frame on which the state's LED frame was sent.</summary>
     public double SentHarpTime { get; set; }
-    /// <summary>The Harp time of the frame measured, SettleFrames frames after the send.</summary>
+    /// <summary>The Harp time of the first frame after the arena said it had shown the state's LED frame (its Arduino's
+    /// Bitmask shown line on the arena's .Data), from which SettleFrames are counted.</summary>
+    public double ShownHarpTime { get; set; }
+    /// <summary>The Harp time of the frame measured, the SettleFrames-th from ShownHarpTime's.</summary>
     public double FrameHarpTime { get; set; }
     public long FrameId { get; set; }
     public int Width { get; set; }
     public int Height { get; set; }
     /// <summary>The image's mean grey level, 0 to 255.</summary>
     public double MeanLevel { get; set; }
-    /// <summary>Pixels above rig.yml's tileMapping.threshold; on a lit row only those not already above it on the off row
-    /// before, as the task's tile mapper takes a lit tile's pixels.</summary>
+    /// <summary>Pixels above the threshold the search found (Threshold); on a lit row only those not already above it on
+    /// the off row before, as the task's tile mapper takes a lit tile's pixels; -1 on a search row.</summary>
     public int PixelsAbove { get; set; }
     /// <summary>Those pixels' centroid, in pixels; NaN with none.</summary>
     public double CentroidX { get; set; }
@@ -368,6 +375,17 @@ public class TileCheckRow
     public string OverlapTile { get; set; }
     /// <summary>A zone row's pixels in the tile's zone as the task's TileMap makes it (TileCheck.ZoneCounts); -1 on any other row.</summary>
     public int ZonePixels { get; set; }
+    /// <summary>The brightness (1 to 255) the arena showed the row's state at: a search row's rung, the pass's brightness
+    /// found; -1 on a zone row.</summary>
+    public int Brightness { get; set; }
+    /// <summary>The grey level the pass counted pixels above (T: halfway between DarkLevel and the dimmest tile's peak, at
+    /// most 254); -1 on a search or zone row.</summary>
+    public int Threshold { get; set; }
+    /// <summary>The first all-off frame's dark level D (TileCheckSpots.DarkLevel); -1 before it is measured and on a zone row.</summary>
+    public int DarkLevel { get; set; }
+    /// <summary>A lit tile's peak grey level above DarkLevel, its off frame's pixels above DarkLevel left out (0 with no
+    /// spot): a search row's at its brightness, a pass row's the search's at the brightness found; -1 on any other row.</summary>
+    public int Peak { get; set; }
     public string Detail { get; set; }
 
     /// <summary>An error row: nothing measured, why in Detail.</summary>
@@ -375,6 +393,22 @@ public class TileCheckRow
     {
         var row = Empty("error");
         row.Detail = Regex.Replace(why ?? string.Empty, "[,;\"\\s]+", " ").Trim();
+        return row;
+    }
+
+    /// <summary>A search row: the frame's mean level and the brightness shown; DarkLevel and Peak the search sets.</summary>
+    public static TileCheckRow Search(string tile, double sentHarpTime, double shownHarpTime, double frameHarpTime, long frameId, int width, int height, double meanLevel, int brightness)
+    {
+        var row = Empty("search");
+        row.Tile = tile ?? string.Empty;
+        row.SentHarpTime = sentHarpTime;
+        row.ShownHarpTime = shownHarpTime;
+        row.FrameHarpTime = frameHarpTime;
+        row.FrameId = frameId;
+        row.Width = width;
+        row.Height = height;
+        row.MeanLevel = meanLevel;
+        row.Brightness = brightness;
         return row;
     }
 
@@ -389,10 +423,10 @@ public class TileCheckRow
 
     static TileCheckRow Empty(string state)
     {
-        return new TileCheckRow { State = state, Tile = string.Empty, SentHarpTime = double.NaN, FrameHarpTime = double.NaN, FrameId = -1,
+        return new TileCheckRow { State = state, Tile = string.Empty, SentHarpTime = double.NaN, ShownHarpTime = double.NaN, FrameHarpTime = double.NaN, FrameId = -1,
                                   Width = -1, Height = -1, MeanLevel = double.NaN, PixelsAbove = -1, CentroidX = double.NaN, CentroidY = double.NaN,
                                   Left = -1, Top = -1, Right = -1, Bottom = -1, OverlapPixels = -1, OverlapTile = string.Empty, ZonePixels = -1,
-                                  Detail = string.Empty };
+                                  Brightness = -1, Threshold = -1, DarkLevel = -1, Peak = -1, Detail = string.Empty };
     }
 
     static string Number(double value, string format)
@@ -410,72 +444,229 @@ public class TileCheckRow
     {
         return string.Join(",", new[]
         {
-            State, Tile, Number(SentHarpTime, "F6"), Number(FrameHarpTime, "F6"), Count(FrameId), Count(Width), Count(Height),
+            State, Tile, Number(SentHarpTime, "F6"), Number(ShownHarpTime, "F6"), Number(FrameHarpTime, "F6"), Count(FrameId), Count(Width), Count(Height),
             Number(MeanLevel, "0.###"), Count(PixelsAbove), Number(CentroidX, "0.###"), Number(CentroidY, "0.###"),
-            Count(Left), Count(Top), Count(Right), Count(Bottom), Count(OverlapPixels), OverlapTile, Count(ZonePixels), Detail,
+            Count(Left), Count(Top), Count(Right), Count(Bottom), Count(OverlapPixels), OverlapTile, Count(ZonePixels),
+            Count(Brightness), Count(Threshold), Count(DarkLevel), Count(Peak), Detail,
         });
     }
 }
 
 /// <summary>One step of the tile check: the arena's state to send now (null for none, empty for every tile off, else the tile
-/// lit white) and the row of the frame just measured (null for none).</summary>
+/// lit white) at Brightness (1 to 255, LedFrame.WithBrightness), and the row of the frame just measured (null for none).</summary>
 public class TileCheckStep
 {
     public string Light { get; set; }
+    public int Brightness { get; set; }
     public TileCheckRow Row { get; set; }
+}
+
+/// <summary>The lit spots in an 8-bit grey frame, as the task's tile mapper finds them (coen-arena-localization TileMapper.cs
+/// LitSpots, itself the LED map calibration's; the two must move together): runs of 8-connected pixels above a grey level, a
+/// run under a smallest size (a hot pixel) not counted.</summary>
+public static class TileCheckSpots
+{
+    /// <summary>The brightest pixel of any spot of at least <paramref name="minPixels"/> pixels above <paramref name="level"/>;
+    /// 0 with none. The frame is <paramref name="width"/> bytes a row.</summary>
+    public static int Peak(byte[] gray, int width, int height, int level, int minPixels)
+    {
+        var seen = new bool[width * height];
+        var stack = new Stack<int>();
+        int best = 0;
+        for (int start = 0; start < width * height; start++)
+        {
+            if (seen[start] || gray[start] <= level) continue;
+            int count = 0, peak = 0;
+            seen[start] = true;
+            stack.Push(start);
+            while (stack.Count > 0)
+            {
+                int at = stack.Pop(), x = at % width, y = at / width;
+                count++;
+                peak = Math.Max(peak, gray[at]);
+                for (int ny = Math.Max(0, y - 1); ny <= Math.Min(height - 1, y + 1); ny++)
+                {
+                    for (int nx = Math.Max(0, x - 1); nx <= Math.Min(width - 1, x + 1); nx++)
+                    {
+                        int next = ny * width + nx;
+                        if (seen[next] || gray[next] <= level) continue;
+                        seen[next] = true;
+                        stack.Push(next);
+                    }
+                }
+            }
+            if (count >= minPixels) best = Math.Max(best, peak);
+        }
+        return best;
+    }
+
+    /// <summary>The frame's dark level: the lowest grey level, 0 to 254, with no spot of <paramref name="minPixels"/> or more
+    /// above it, so a few hot pixels do not count; 255 when there is one at every level.</summary>
+    public static int DarkLevel(byte[] gray, int width, int height, int minPixels)
+    {
+        // A spot above a level lies inside one above any lower level, so the levels with none are one run up to 254.
+        if (Peak(gray, width, height, 254, minPixels) > 0) return 255;
+        int low = 0, high = 254;
+        while (low < high)
+        {
+            int mid = (low + high) / 2;
+            if (Peak(gray, width, height, mid, minPixels) > 0) low = mid + 1;
+            else high = mid;
+        }
+        return low;
+    }
 }
 
 /// <summary>
 /// The LED arena's tile check, apart from Bonsai so a test can run it, one grey camera frame at a time, as the task's tile
-/// mapper lights the tiles (coen-av-arena TileMapping): every tile off, then each tile in rig.yml's order lit white, then
-/// off, each state measured on the SettleFrames-th frame after it is sent; done after the last tile's off is measured.
-/// So 2 x tiles + 1 states, (2 x tiles + 1) x SettleFrames + 1 frames: 25 tiles at 5 frames each is 256 frames, 5.1 s at
-/// 50 frames a second. It measures only (Bonsai measures), with lib-coen-rigs' LitRegion: each frame's mean level, its
-/// pixels above Threshold with their centroid and bounding box, on a lit frame leaving out the pixels already above it on
-/// the off frame before and counting those an earlier tile already had (LitLabels), and once done each tile's zone
-/// (ZoneCounts), all as the task's TileMapping takes them, so the judge can apply the task's own rules.
+/// mapper lights the tiles (coen-arena-localization TileMapper.cs TileMapping; the two must move together), each state
+/// measured on the SettleFrames-th frame from the first after the arena said it showed it (Shown: its Arduino's Bitmask
+/// shown line, which comes once the brightness packet a new brightness needs, the frame and the LEDs' update are all done,
+/// about 20 ms after the send and more at a new brightness), so SettleFrames covers only the camera's own delay; a state
+/// the arena has not said it showed within ShownSeconds of camera time stops the check (Closing then holds one error row,
+/// its last command every tile off at rig.yml's brightness). First the task's search for a brightness and threshold: every
+/// tile off, its dark level D (TileCheckSpots.DarkLevel: the lowest grey level with no spot of MinSpotPixels above it); then
+/// each tile lit white alone at rig.yml's brightness, every tile off between, its peak the brightest pixel of its spots above
+/// D (TileCheckSpots.Peak), the off frame before it leaving out every pixel already above D; the first tile peaking under
+/// D + PeakMargin starts the tiles again at the next brightness of Ladder above rig.yml's, and at 255 every tile is lit and
+/// any still dim stops the check, naming them (Closing then holds one error row). Once every tile peaks PeakMargin above D,
+/// the threshold T is halfway between D and the dimmest tile's peak, at most 254 (rig.yml's tileMapping.threshold is not
+/// read). Then the pass at that brightness and T: every tile off, each tile lit white, then off; done after the last tile's
+/// off is measured, its last command every tile off at rig.yml's brightness. The pass is 2 x tiles + 1 states and the search
+/// 1 + 2 x tiles for each brightness it tries through to its last tile (fewer when a tile is dim sooner), each the arena's
+/// confirmation and SettleFrames frames. It measures only (Bonsai measures), with lib-coen-rigs' LitRegion: each frame's mean level, its pixels above T
+/// with their centroid and bounding box, on a lit frame leaving out the pixels already above it on the off frame before and
+/// counting those an earlier tile already had (LitLabels), and once done each tile's zone (ZoneCounts), all as the task's
+/// TileMapping takes them, so the judge can apply the task's own rules.
 /// </summary>
 public class TileCheck
 {
     /// <summary>The check's file's header, TileCheckRow.ToCsv's columns.</summary>
-    public const string Header = "state,tile,sentHarpTime,frameHarpTime,frameId,width,height,meanLevel,pixelsAbove,centroidX,centroidY,left,top,right,bottom,overlapPixels,overlapTile,zonePixels,detail";
+    public const string Header = "state,tile,sentHarpTime,shownHarpTime,frameHarpTime,frameId,width,height,meanLevel,pixelsAbove,centroidX,centroidY,left,top,right,bottom,overlapPixels,overlapTile,zonePixels,brightness,threshold,darkLevel,peak,detail";
+
+    /// <summary>The brightnesses the search may light the tiles at, dimmest first, as the task's TileMapping.Ladder; it starts
+    /// at rig.yml's and takes only those above it.</summary>
+    public static readonly int[] Ladder = { 1, 2, 4, 8, 16, 32, 64, 128, 255 };
+
+    /// <summary>How far above D every tile's peak must be, the task's TileMapper.PeakMargin.</summary>
+    public const int DefaultPeakMargin = 40;
+
+    /// <summary>The smallest run of pixels counted as a spot, the task's TileMapper.MinSpotPixels.</summary>
+    public const int DefaultMinSpotPixels = 3;
+
+    /// <summary>How long, in seconds of camera time from a send, the arena may take to say it showed the frame: longer than
+    /// the LedArena piece waits for each answer (its ReplySeconds, 2 s), which stops the workflow itself on a board that
+    /// does not answer, so this ends only a check that does not hear the answers (its .Data not given to CheckTiles).</summary>
+    public const double DefaultShownSeconds = 3;
 
     readonly string[] tiles;
-    readonly int threshold;
+    readonly int rigBrightness;
     readonly int settleFrames;
+    readonly int peakMargin;
+    readonly int minSpotPixels;
+    readonly int[] rungs;
+    readonly int[] peaks;  // each tile's peak at the rung searched
+    readonly List<int> dim = new List<int>();   // at 255, the tiles that peaked too low
+    int rung;
+    int darkLevel = -1;
+    int threshold = -1;    // T, once the search is done
+    bool searching = true;
+    int searched = -1;     // the search's tile lit (or last lit) at this rung, -1 before the first
+    byte[] searchOff;      // the search's all-off frame before the tile lit, packed
     LitLabels labels;   // each pixel's first lit tile, 1-based; 0 for none
     LitRegion background;   // the pixels above the threshold on the last off frame, left out of the next lit tile's
-    TileCheckRow[] zones;
+    TileCheckRow[] closing;
     int width, height;
     int next;           // the tile lit, or to light next
     bool lit;
     bool started;
     bool done;
-    int frames;         // frames since the last send
+    int frames;         // frames since the arena said it showed the last send
     double sentAt;      // the Harp time of the frame the last send was made on
+    bool awaiting;      // the last send not yet said shown by the arena
+    double shownAt = double.NaN;    // the Harp time of the first frame after the arena said so
 
-    public TileCheck(IList<string> tiles, int threshold, int settleFrames)
+    /// <summary>The check of <paramref name="tiles"/>, its search starting at rig.yml's <paramref name="rigBrightness"/>, with the
+    /// task's PeakMargin and MinSpotPixels.</summary>
+    public TileCheck(IList<string> tiles, int rigBrightness, int settleFrames)
+        : this(tiles, rigBrightness, settleFrames, DefaultPeakMargin, DefaultMinSpotPixels)
     {
-        if (tiles == null) throw new ArgumentNullException("tiles");
-        if (tiles.Any(string.IsNullOrEmpty) || tiles.Distinct().Count() != tiles.Count) throw new ArgumentException("TileCheck: every tile needs its own name.");
-        if (threshold < 0 || threshold > 255) throw new ArgumentException("TileCheck: Threshold " + threshold + " is not 0 to 255.");
-        if (settleFrames < 1) throw new ArgumentException("TileCheck: SettleFrames " + settleFrames + " must be 1 or more.");
-        this.tiles = tiles.ToArray();
-        this.threshold = threshold;
-        this.settleFrames = settleFrames;
     }
 
-    /// <summary>Gets whether every state has been measured.</summary>
+    public TileCheck(IList<string> tiles, int rigBrightness, int settleFrames, int peakMargin, int minSpotPixels)
+    {
+        if (tiles == null) throw new ArgumentNullException("tiles");
+        if (tiles.Count == 0) throw new ArgumentException("TileCheck: rig.yml's arena has no tiles to light.");
+        if (tiles.Any(string.IsNullOrEmpty) || tiles.Distinct().Count() != tiles.Count) throw new ArgumentException("TileCheck: every tile needs its own name.");
+        if (rigBrightness < 1 || rigBrightness > 255) throw new ArgumentException("TileCheck: rig.yml's brightness " + rigBrightness + " is not 1 to 255.");
+        if (settleFrames < 1) throw new ArgumentException("TileCheck: SettleFrames " + settleFrames + " must be 1 or more.");
+        if (peakMargin < 1 || peakMargin > 255) throw new ArgumentException("TileCheck: PeakMargin " + peakMargin + " is not 1 to 255.");
+        if (minSpotPixels < 1) throw new ArgumentException("TileCheck: MinSpotPixels " + minSpotPixels + " must be 1 or more.");
+        this.tiles = tiles.ToArray();
+        this.rigBrightness = rigBrightness;
+        this.settleFrames = settleFrames;
+        this.peakMargin = peakMargin;
+        this.minSpotPixels = minSpotPixels;
+        rungs = new[] { rigBrightness }.Concat(Ladder.Where(b => b > rigBrightness)).ToArray();
+        peaks = new int[this.tiles.Length];
+        ShownSeconds = DefaultShownSeconds;
+        Arena = "the LED arena";
+    }
+
+    /// <summary>Gets or sets how long, in seconds of camera time from a send, the arena may take to say it showed the frame
+    /// (DefaultShownSeconds) before the check stops.</summary>
+    public double ShownSeconds { get; set; }
+
+    /// <summary>Gets or sets the arena's name, for the error of a frame never said shown (LedArena-Main).</summary>
+    public string Arena { get; set; }
+
+    /// <summary>Gets whether the last state sent waits for the arena to say it showed it.</summary>
+    public bool Awaiting { get { return awaiting; } }
+
+    /// <summary>The arena said it showed a frame (its Arduino's Bitmask shown line): the state sent last is shown, and its
+    /// SettleFrames count from the next camera frame. Nothing when no state waits for it (a line from before the first send,
+    /// or one more than the sends).</summary>
+    public void Shown()
+    {
+        if (!awaiting || done) return;
+        awaiting = false;
+        frames = 0;
+    }
+
+    /// <summary>Gets whether every state has been measured, or the search stopped.</summary>
     public bool Done { get { return done; } }
 
-    /// <summary>Gets how many tiles have had their lit frame measured.</summary>
-    public int Measured { get { return lit ? next : Math.Min(next, tiles.Length); } }
+    /// <summary>Gets whether the search for the brightness and threshold is still running.</summary>
+    public bool Searching { get { return searching; } }
+
+    /// <summary>Gets the brightness the tiles are lit at now: the search's rung, then the brightness found.</summary>
+    public int Brightness { get { return rungs[rung]; } }
+
+    /// <summary>Gets the threshold T the search found; -1 before.</summary>
+    public int Threshold { get { return threshold; } }
+
+    /// <summary>Gets the first all-off frame's dark level D; -1 before.</summary>
+    public int DarkLevel { get { return darkLevel; } }
+
+    /// <summary>Gets how many tiles the pass has had their lit frame measured.</summary>
+    public int Measured { get { return searching ? 0 : lit ? next : Math.Min(next, tiles.Length); } }
 
     /// <summary>Gets how many tiles the check lights.</summary>
     public int Count { get { return tiles.Length; } }
 
-    /// <summary>Gets one zone row a tile, in the tiles' order, once done; empty before.</summary>
-    public IList<TileCheckRow> Zones { get { return zones ?? new TileCheckRow[0]; } }
+    /// <summary>Gets where the check has got to, for a check stopped by its time limit.</summary>
+    public string Progress
+    {
+        get
+        {
+            if (!searching) return Measured + " of " + tiles.Length + " tiles measured at brightness " + Brightness + " and threshold " + threshold;
+            return "the search at brightness " + Brightness + " had reached tile " + (searched + 1) + " of " + tiles.Length;
+        }
+    }
+
+    /// <summary>Gets the rows that close the file once done: one zone row a tile, in the tiles' order, or the error row of a
+    /// search that found no brightness; empty before.</summary>
+    public IList<TileCheckRow> Closing { get { return closing ?? new TileCheckRow[0]; } }
 
     /// <summary>The step after one 8-bit grey frame (<paramref name="stride"/> bytes a row) taken at Harp time
     /// <paramref name="harpTime"/>; the first frame turns every tile off.</summary>
@@ -490,35 +681,135 @@ public class TileCheck
             this.width = width;
             this.height = height;
             labels = new LitLabels(width, height);
-            sentAt = harpTime;
-            return new TileCheckStep { Light = string.Empty };
+            return Send(null, string.Empty, Brightness, harpTime);
         }
         if (width != this.width || height != this.height)
             throw new InvalidOperationException(string.Format("TileCheck: the camera's frame is {0}x{1}, not {2}x{3} as the first.", width, height, this.width, this.height));
+        if (awaiting)
+        {
+            if (harpTime - sentAt <= ShownSeconds) return new TileCheckStep();
+            return Stop(null, harpTime, string.Format(Preflight.Invariant,
+                "{0} did not say it showed the frame sent at Harp time {1:F3} within {2:0.###} s: no Bitmask shown line from its Arduino came on {0}.Data, which each state waits for before its settleFrames are counted ({3}); check that the workflow gives CheckTiles {0}.Data, and the arena's USB cable",
+                Arena, sentAt, ShownSeconds, Progress));
+        }
+        if (frames == 0) shownAt = harpTime;
         if (++frames < settleFrames) return new TileCheckStep();
         frames = 0;
+        if (searching) return Search(gray, stride, harpTime, frameId);
         var row = Measure(gray, stride, harpTime, frameId);
-        string light;
         if (lit)
         {
             lit = false;
             next++;
-            light = string.Empty;
+            return Send(row, string.Empty, Brightness, harpTime);
         }
-        else if (next < tiles.Length)
+        if (next < tiles.Length)
         {
             lit = true;
-            light = tiles[next];
+            return Send(row, tiles[next], Brightness, harpTime);
         }
-        else
+        done = true;
+        var counts = ZoneCounts(labels.ToArray(), width, height, tiles.Length);
+        closing = tiles.Select((t, i) => TileCheckRow.Zone(t, counts[i])).ToArray();
+        // The last command: every tile off at rig.yml's brightness, as the task's mapping ends.
+        return Send(row, string.Empty, rigBrightness, harpTime);
+    }
+
+    TileCheckStep Send(TileCheckRow row, string light, int brightness, double harpTime)
+    {
+        sentAt = harpTime;
+        shownAt = double.NaN;
+        frames = 0;
+        awaiting = !done;
+        return new TileCheckStep { Light = light, Brightness = brightness, Row = row };
+    }
+
+    // One search frame, as the task's TileMapping.Step and Measure: an all-off frame gives the dark level (the first) and the
+    // next tile's background; a lit one its tile's peak, under D + PeakMargin starting the tiles again at the next rung.
+    TileCheckStep Search(byte[] gray, int stride, double harpTime, long frameId)
+    {
+        var frame = Packed(gray, stride);
+        long sum = 0;
+        foreach (var level in frame) sum += level;
+        var row = TileCheckRow.Search(lit ? tiles[searched] : string.Empty, sentAt, shownAt, harpTime, frameId, width, height, (double)sum / frame.Length, Brightness);
+        if (lit)
         {
-            done = true;
-            light = null;
-            var counts = ZoneCounts(labels.ToArray(), width, height, tiles.Length);
-            zones = tiles.Select((t, i) => TileCheckRow.Zone(t, counts[i])).ToArray();
+            lit = false;
+            var peak = peaks[searched] = TileCheckSpots.Peak(Own(frame, searchOff, darkLevel), width, height, darkLevel, minSpotPixels);
+            row.DarkLevel = darkLevel;
+            row.Peak = peak;
+            if (peak < darkLevel + peakMargin)
+            {
+                if (rung + 1 < rungs.Length)
+                {
+                    row.Detail = "under " + (darkLevel + peakMargin) + ": the tiles again at brightness " + rungs[rung + 1];
+                    rung++;
+                    searched = -1;
+                }
+                else dim.Add(searched);
+            }
+            // Every tile off, at the brightness the next tile is lit at, so a new rung's brightness is in force before it.
+            return Send(row, string.Empty, Brightness, harpTime);
         }
-        if (light != null) sentAt = harpTime;
-        return new TileCheckStep { Light = light, Row = row };
+        if (darkLevel < 0)
+        {
+            darkLevel = TileCheckSpots.DarkLevel(frame, width, height, minSpotPixels);
+            if (darkLevel + peakMargin > 255)
+            {
+                row.DarkLevel = darkLevel;
+                return Stop(row, harpTime, string.Format("with every tile off the camera sees a spot of {0} pixels or more up to grey level {1} so no tile can show {2} grey levels above it: take the light or reflection (a status light or the room's lights) out of the camera's view and check again", minSpotPixels, darkLevel, peakMargin));
+            }
+        }
+        row.DarkLevel = darkLevel;
+        if (searched + 1 < tiles.Length)
+        {
+            searched++;
+            searchOff = frame;
+            lit = true;
+            return Send(row, tiles[searched], Brightness, harpTime);
+        }
+        if (dim.Count > 0) return Stop(row, harpTime, Dim());
+        threshold = Math.Min(254, (int)Math.Round((darkLevel + peaks.Min()) / 2.0, MidpointRounding.AwayFromZero));
+        searching = false;
+        // The pass from its own all-off frame, at the brightness found.
+        return Send(row, string.Empty, Brightness, harpTime);
+    }
+
+    // The search stopped: done, the error row to close the file, every tile off at rig.yml's brightness.
+    TileCheckStep Stop(TileCheckRow row, double harpTime, string why)
+    {
+        done = true;
+        var error = TileCheckRow.Error(why);
+        error.Brightness = Brightness;
+        error.DarkLevel = darkLevel;
+        closing = new[] { error };
+        return Send(row, string.Empty, rigBrightness, harpTime);
+    }
+
+    // As the task's TileMapping.Dim, naming each tile still dim at 255.
+    string Dim()
+    {
+        var why = string.Format("(the dark level {0} plus PeakMargin {1})", darkLevel, peakMargin);
+        var named = string.Join(" ", dim.Select(i => tiles[i] + " (peak " + peaks[i] + ")"));
+        if (dim.Count == tiles.Length)
+            return "the camera sees no tile even at brightness 255: each tile alone needs a peak grey level of " + (darkLevel + peakMargin) + " or more " + why + " and " + named + " did not: check the camera's infrared filter and lens cap and exposure and that the LEDs light";
+        return "at brightness 255 the other tiles showed but " + named + " peaked under " + (darkLevel + peakMargin) + " " + why + ": check those tiles' LEDs and wiring";
+    }
+
+    // The frame's pixels with the padding dropped, width bytes a row.
+    byte[] Packed(byte[] gray, int stride)
+    {
+        var packed = new byte[width * height];
+        for (int y = 0; y < height; y++) Array.Copy(gray, y * stride, packed, y * width, width);
+        return packed;
+    }
+
+    // The lit frame with every pixel above the level in the all-off frame before it set to 0 (the task's TileMapping.Own).
+    static byte[] Own(byte[] lit, byte[] off, int level)
+    {
+        var own = (byte[])lit.Clone();
+        for (int i = 0; i < own.Length; i++) if (off[i] > level) own[i] = 0;
+        return own;
     }
 
     TileCheckRow Measure(byte[] gray, int stride, double harpTime, long frameId)
@@ -527,7 +818,7 @@ public class TileCheck
         var region = all;
         if (lit)
         {
-            // As the task's TileMapping.Capture: a pixel already above the threshold on the off frame before is no tile's.
+            // As the task's TileMapping.Map: a pixel already above the threshold on the off frame before is no tile's.
             var own = (byte[])gray.Clone();
             for (int y = 0; y < height; y++) for (int x = 0; x < width; x++) if (background.IsLit(x, y)) own[y * stride + x] = 0;
             region = LitRegion.Above(own, width, height, stride, threshold);
@@ -539,6 +830,7 @@ public class TileCheck
             State = lit ? "lit" : "off",
             Tile = lit ? tiles[next] : string.Empty,
             SentHarpTime = sentAt,
+            ShownHarpTime = shownAt,
             FrameHarpTime = harpTime,
             FrameId = frameId,
             Width = width,
@@ -554,12 +846,15 @@ public class TileCheck
             OverlapPixels = lit ? overlap.Pixels : -1,
             OverlapTile = lit && overlap.MostLabel > 0 ? tiles[overlap.MostLabel - 1] : string.Empty,
             ZonePixels = -1,
+            Brightness = Brightness,
+            Threshold = threshold,
+            DarkLevel = darkLevel,
+            Peak = lit ? peaks[next] : -1,
             Detail = string.Empty,
         };
     }
-
     /// <summary>
-    /// Each tile's zone pixel count, as coen-av-arena's TileMap makes its zones (TileMap's constructor and Zones; the two
+    /// Each tile's zone pixel count, as coen-arena-localization's TileMap makes its zones (TileMap's constructor and Zones; the two
     /// must move together): a tile's zone is the convex hull of the pixels it took (label i + 1), a taken pixel staying its
     /// tile's and an untaken one in two hulls going to the tile whose taken pixels' centroid is nearer, the earlier on a tie;
     /// 0 for a tile that took no pixel.
@@ -661,23 +956,33 @@ public class TileCheck
 
 /// <summary>
 /// The LED arena's part of a check (coen_qc_preflight_rig.led_arena judges it): proves each rig.yml tile lights, as the
-/// arena's camera sees it. From the check's start, the arena's frames (LedFrame.FromTiles against its entry, each tile
-/// white; LedFrame.Off) for its Commands, in TileCheck's order, each state measured SettleFrames (rig.yml's
-/// tileMapping.settleFrames) camera frames after it is sent, against rig.yml's tileMapping.threshold; every row written
-/// to the check's &lt;arena&gt;.csv (LedArena-Main.csv, TileCheck.Header), each tile's zone row last, then the file closed and the output completed with
-/// every tile off. Its file holds one error row, and the output completes, when rig.yml's arena watches another camera
-/// than Camera, when a frame cannot be read, or at LimitSeconds (55, inside the check's 60 s part deadline) with every tile
-/// off. Bonsai measures: nothing here judges a tile.
+/// arena's camera sees it and as the task maps it. From the check's start, the arena's frames (LedFrame.FromTiles against
+/// its entry, each tile white; LedFrame.Off; each with LedFrame.WithBrightness) for its Commands, in TileCheck's order: the
+/// task's search for a brightness (rig.yml's ledArena brightness, raised along TileCheck.Ladder only while a tile is too dim)
+/// and a threshold (halfway between the dark level and the dimmest tile's peak; rig.yml's tileMapping.threshold is not
+/// read), then each tile measured at them; each state measured on the SettleFrames-th (rig.yml's tileMapping.settleFrames)
+/// camera frame from the first after the arena said it showed it (each line its Arduino sends, on the arena's .Data: the
+/// Bitmask shown line, LedArenaLink.FrameShown), not from the send, as the LED map calibration (coen-qc-calibrate-led-map
+/// LedSweep) waits; every row written to the check's &lt;arena&gt;.csv (LedArena-Main.csv, TileCheck.Header), the
+/// search's first, each tile's zone row last, then the file closed and the output completed with every tile off at rig.yml's
+/// brightness. Its file ends in one error row, and the output completes, when no brightness shows every tile (the tiles
+/// still dim at 255 named), when rig.yml's arena watches another camera than Camera, when a frame cannot be read, when the
+/// arena has not said it showed a state within ShownSeconds of camera time (3 s), or at LimitSeconds (55, inside the
+/// check's 60 s part deadline), every tile off at rig.yml's brightness. Bonsai measures:
+/// nothing here judges a tile.
 /// </summary>
 [Combinator]
 [WorkflowElementCategory(ElementCategory.Combinator)]
-[Description("Lights each rig.yml tile of the LED arena in turn for its camera and writes what the camera saw to the check's <arena>.csv; gives the arena's frames for its Commands, then completes with every tile off. Inputs: the camera's frames, the arena (LedArena-Main), the check.")]
+[Description("Lights each rig.yml tile of the LED arena in turn for its camera and writes what the camera saw to the check's <arena>.csv, each state measured settleFrames camera frames after the arena says it showed it; gives the arena's frames for its Commands, then completes with every tile off. Inputs: the camera's frames, the arena (LedArena-Main), the check, the lines the arena's Arduino sends (LedArena-Main.Data).")]
 public class CheckTiles
 {
     public CheckTiles()
     {
         Camera = "Camera-Overhead";
         LimitSeconds = 55;
+        PeakMargin = TileCheck.DefaultPeakMargin;
+        MinSpotPixels = TileCheck.DefaultMinSpotPixels;
+        ShownSeconds = TileCheck.DefaultShownSeconds;
     }
 
     [Description("The camera whose frames come in: rig.yml's ledArena entry must name it as its camera (ArenaHardware's Camera-Overhead).")]
@@ -686,22 +991,34 @@ public class CheckTiles
     [Description("Seconds from the check's start after which the part ends with an error row and every tile off: inside the check's 60 s part deadline.")]
     public double LimitSeconds { get; set; }
 
+    [Description("How many grey levels above the all-off frame's dark level every tile's brightest pixel must be before the tiles are measured at that brightness: the task's TileMapper.PeakMargin (40).")]
+    public int PeakMargin { get; set; }
+
+    [Description("The smallest run of pixels counted as a spot, for the dark level and each tile's peak: the task's TileMapper.MinSpotPixels (3).")]
+    public int MinSpotPixels { get; set; }
+
+    [Description("Seconds of camera time from a send after which a state the arena has not said it showed (no Bitmask shown line on its .Data) ends the part with an error row and every tile off: longer than the LedArena piece's own 2 s wait for each answer.")]
+    public double ShownSeconds { get; set; }
+
     /// <summary>The check's file: the arena's name and .csv in the check's folder.</summary>
     public static string FilePath(CheckStarted check, string arena)
     {
         return Path.Combine(check.Folder, arena + ".csv");
     }
 
-    public IObservable<LedFrame> Process(IObservable<Timestamped<VideoDataFrame>> frames, IObservable<NamedDevice<LedArena>> arena, IObservable<CheckStarted> check)
+    public IObservable<LedFrame> Process(IObservable<Timestamped<VideoDataFrame>> frames, IObservable<NamedDevice<LedArena>> arena, IObservable<CheckStarted> check, IObservable<string> lines)
     {
-        return Process(frames.Select(f => Tuple.Create(f.Value.Image, f.Seconds, f.Value.ChunkData.FrameID)), arena, check);
+        return Process(frames.Select(f => Tuple.Create(f.Value.Image, f.Seconds, f.Value.ChunkData.FrameID)), arena, check, lines);
     }
 
     /// <summary>The same from each frame's image, Harp time and frame id.</summary>
-    public IObservable<LedFrame> Process(IObservable<Tuple<IplImage, double, long>> frames, IObservable<NamedDevice<LedArena>> arena, IObservable<CheckStarted> check)
+    public IObservable<LedFrame> Process(IObservable<Tuple<IplImage, double, long>> frames, IObservable<NamedDevice<LedArena>> arena, IObservable<CheckStarted> check, IObservable<string> lines)
     {
         var camera = Camera;
         var limit = TimeSpan.FromSeconds(LimitSeconds);
+        var peakMargin = PeakMargin;
+        var minSpotPixels = MinSpotPixels;
+        var shownSeconds = ShownSeconds;
         return arena.Take(1).Zip(check.Take(1), Tuple.Create).SelectMany(pair => Observable.Create<LedFrame>(observer =>
         {
             var gate = new object();
@@ -711,16 +1028,18 @@ public class CheckTiles
             writer.WriteLine(TileCheck.Header);
             var ended = false;
             TileCheck core = null;
+            // Every tile off, rig.yml's brightness put back when it is one the arena takes (TileCheck refuses any other).
+            var off = settings != null && settings.Brightness >= 1 && settings.Brightness <= 255 ? LedFrame.Off.WithBrightness((byte)settings.Brightness) : LedFrame.Off;
             // Every frame is sent under the gate and only before the end, so a late timer's every-tile-off can never be
             // followed by a tile a frame lit, and the output never has two senders at once.
             // An error row and the end, every tile off first when the check may have lit one.
-            Action<string, bool> fail = (why, off) =>
+            Action<string, bool> fail = (why, lit) =>
             {
                 lock (gate)
                 {
                     if (ended) return;
                     writer.WriteLine(TileCheckRow.Error(why).ToCsv());
-                    if (off) observer.OnNext(LedFrame.Off);
+                    if (lit) observer.OnNext(off);
                     ended = true;
                     writer.Dispose();
                 }
@@ -737,17 +1056,25 @@ public class CheckTiles
                 return Disposable.Empty;
             }
             var tiles = settings.Tiles == null ? new List<string>() : settings.Tiles.Keys.ToList();
-            try { core = new TileCheck(tiles, settings.TileMapping.Threshold, settings.TileMapping.SettleFrames); }
+            try { core = new TileCheck(tiles, settings.Brightness, settings.TileMapping.SettleFrames, peakMargin, minSpotPixels) { ShownSeconds = shownSeconds, Arena = device.Name }; }
             catch (ArgumentException error)
             {
                 fail(error.Message, false);
                 return Disposable.Empty;
             }
+            // The arena's Bitmask shown lines, counted without the gate: the piece sends each line under its own lock, and a
+            // frame is sent into it (its lock taken) under the gate, so taking the gate here could deadlock the two. Each
+            // camera frame hands the core the lines come since the last, before its step.
+            long shownLines = 0, handed = 0;
+            var replies = lines.Subscribe(line =>
+            {
+                if (line != null && line.StartsWith(LedArenaLink.FrameShown, StringComparison.Ordinal)) Interlocked.Increment(ref shownLines);
+            }, error => fail(device.Name + ".Data failed: " + error.Message, true));
             var timer = Observable.Timer(limit).Subscribe(_ =>
             {
-                int measured;
-                lock (gate) measured = core.Measured;
-                fail("not done in " + limit.TotalSeconds.ToString(Preflight.Invariant) + " s: " + measured + " of " + core.Count + " tiles measured", true);
+                string progress;
+                lock (gate) progress = core.Progress;
+                fail("not done in " + limit.TotalSeconds.ToString(Preflight.Invariant) + " s: " + progress, true);
             });
             var watched = frames.Subscribe(frame =>
             {
@@ -759,17 +1086,26 @@ public class CheckTiles
                     if (ended) return;
                     try
                     {
+                        var said = Interlocked.Read(ref shownLines);
+                        if (said > handed)
+                        {
+                            handed = said;
+                            core.Shown();
+                        }
                         int width, height, stride;
                         var gray = LitRegion.Gray(frame.Item1, out width, out height, out stride);
                         step = core.Step(gray, width, height, stride, frame.Item2, frame.Item3);
                         if (step.Row != null) writer.WriteLine(step.Row.ToCsv());
-                        foreach (var zone in core.Zones) writer.WriteLine(zone.ToCsv());
+                        foreach (var closing in core.Closing) writer.WriteLine(closing.ToCsv());
                     }
                     catch (Exception error) { why = error.Message; }
                     if (why == null)
                     {
                         if (step.Light != null)
-                            observer.OnNext(step.Light.Length == 0 ? LedFrame.Off : LedFrame.FromTiles(settings, step.Light, 255, 255, 255));
+                        {
+                            var shown = step.Light.Length == 0 ? LedFrame.Off : LedFrame.FromTiles(settings, step.Light, 255, 255, 255);
+                            observer.OnNext(shown.WithBrightness((byte)step.Brightness));
+                        }
                         if (core.Done)
                         {
                             ended = end = true;
@@ -780,7 +1116,7 @@ public class CheckTiles
                 if (why != null) fail(camera + "'s frame was not measured: " + why, true);
                 else if (end) observer.OnCompleted();
             }, observer.OnError, () => fail(camera + "'s frames ended", true));
-            return new CompositeDisposable(watched, timer, Disposable.Create(() =>
+            return new CompositeDisposable(watched, replies, timer, Disposable.Create(() =>
             {
                 lock (gate)
                 {

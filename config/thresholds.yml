@@ -39,9 +39,10 @@ projectorTiming: { renderHz: 240, minFrameRate: 238, maxDroppedFrames: 6, minMat
 microphone: { minBufferFraction: 0.98, minBurstFraction: 0.9, minLevelDb: 3, minUltrasoundDb: 20 }  # buffers per second over 1000 / bufferLengthMs
 # ledArena: each rig.yml tile lit white in turn, the overhead camera's frame measured each time (src\arena.bonsai
 # LedArenaTiles, the check's LedArena-Main.csv), judged by coen_qc_preflight_rig.led_arena; pixels are counted above
-# rig.yml's tileMapping.threshold, a lit tile's leaving out those already above it with every tile off just before, as
-# the task's tile mapper counts them. maxSharedLitFraction and minZoneMedianFraction are the task's own rules and numbers,
-# from coen-av-arena src\TaskLogic\TileMapper.cs (TileMapping.MaxSharedLitFraction 0.05: a tile may share up to 5% of its
+# the threshold the check's search finds as the task's does (halfway between the dark level and the dimmest tile's peak,
+# at the brightness that shows every tile; rig.yml's tileMapping.threshold is not read), a lit tile's leaving out those
+# already above it with every tile off just before, as the task's tile mapper counts them. maxSharedLitFraction and
+# minZoneMedianFraction are the task's own rules and numbers, from coen-arena-localization src\TaskLogic\TileMapper.cs (TileMapping.MaxSharedLitFraction 0.05: a tile may share up to 5% of its
 # lit pixels with earlier tiles; MinZoneMedianFraction 0.7: no tile's zone, the hull of its pixels as the task's TileMap
 # makes it, under 70% of the median tile's), so an arena the task maps is not failed for them and one it refuses is.
 # The two must move together: change one, change the other. Light with every tile off is recorded, never failed, as the
@@ -52,4 +53,11 @@ microphone: { minBufferFraction: 0.98, minBurstFraction: 0.9, minLevelDb: 3, min
 # fitted to rig.yml's cm (coen_qc_preflight_rig.led_arena places), so two tiles swapped in the wiring or rig.yml fail.
 # A guess until the arena is seen (17 Dec 2026): half the tiles' 10 cm pitch, so a tile at its neighbour's place fails;
 # set it from the first run's placeErrorCm in last.json.
-ledArena: { minLitPixels: 50, maxSharedLitFraction: 0.05, minZoneMedianFraction: 0.7, minSeparationPixels: 10, maxPlaceErrorCm: 5 }
+# maxRotationDeg: how far from 0 the fit of the camera's view (cameraRotationDeg) may turn. The lab numbers rig.yml's
+# tiles as the overhead camera sees the floor (tile01 top left, xCm to the right, yCm down the image), so a right rig.yml
+# fits unmirrored and near 0 however the camera is mounted: a mirrored fit, or one turned further, fails the arena as
+# rig.yml's tiles or the strip's wiring against the camera (transposed, mirrored, turned round, a quarter turn). A first
+# guess (18 Dec 2026), as app-rig-control's LED map (led_map.ROTATION_LIMIT_DEG) and the task (ArenaCoordinates
+# MaxRotationDeg) take it: a camera mounted a little askew; set it from real arenas' cameraRotationDeg in last.json.
+ledArena: { minLitPixels: 50, maxSharedLitFraction: 0.05, minZoneMedianFraction: 0.7, minSeparationPixels: 10, maxPlaceErrorCm: 5,
+            maxRotationDeg: 10 }

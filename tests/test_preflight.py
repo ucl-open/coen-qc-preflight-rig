@@ -10,7 +10,7 @@ import pytest
 import yaml
 from coen_rigs.components import Microphone
 
-from coen_qc_preflight_rig import judge, plan, rig
+from coen_qc_preflight_rig import judge, led_arena, plan, rig
 
 FIXTURES = Path(__file__).parent / "fixtures"
 THRESHOLDS = Path(__file__).parents[1] / "config" / "thresholds.yml"
@@ -126,26 +126,47 @@ GOOD_ARENA = [(d, m, v, "") for d in ARENA[:4] for m, v in (("messages", "120"),
              [("Camera-Overhead", "frames", "250", ""), ("Camera-Overhead", "seconds", "5", "")]
 
 
-def _tiles(check, lit=None, places=None, off_pixels=0, off_after=None, camera=None, extra=(), overlap=None, zones=None):
-    """A check's LedArena-Main.csv as LedArenaTiles writes it for PINK-ACUTE's 25 tiles (Preflight.cs TileCheck): every tile
+# PINK-ACUTE on 18 Dec 2026 (its LED map calibration): dark level 112 with the room lit, nothing seen at brightness 1 to 32,
+# every tile peaking 199 to 255 at 64, so the search finds brightness 64 and threshold 156.
+SEARCH = {"brightness": "64", "threshold": "156", "darkLevel": "112"}
+# Each shape of LedArena-Main.csv the judge reads (led_arena.read).
+SHAPES = {"confirmed": led_arena.COLUMNS, "unconfirmed": led_arena.UNCONFIRMED_COLUMNS, "older": led_arena.OLD_COLUMNS}
+
+
+def _tiles(check, lit=None, places=None, off_pixels=0, off_after=None, camera=None, extra=(), overlap=None, zones=None,
+           shape="confirmed"):
+    """A check's LedArena-Main.csv as LedArenaTiles writes it for PINK-ACUTE's 25 tiles (Preflight.cs TileCheck): the
+    search's rows (every tile off, tile01 dim at rig.yml's brightness 10, then each tile at 64, SEARCH), then every tile
     off, then each tile lit and off again, a frame each 0.1 s, then a zone row a tile; each tile `lit` (pixels above the
     threshold, 300 by default) at its rig.yml place in cm (`places` moves one), seen through `camera` (cm to pixels, 10
     pixels a cm, the floor's yCm down the image, by default), `overlap` giving a tile (overlapPixels, overlapTile), `zones`
     its zone pixels (100 by default), every off frame `off_pixels` (`off_after` gives the one after a tile its own);
-    `extra` rows appended."""
+    `extra` rows appended. shape: SHAPES' name for the file's columns, "older" as a check before 18 Dec 2026 wrote it
+    (no search, pixels above rig.yml's tileMapping.threshold), "unconfirmed" as one on 18 Dec 2026 before the arena's
+    confirmation was waited for (no shownHarpTime)."""
     from coen_qc_preflight_rig import led_arena
 
     arena = rig.load(FIXTURES / "PINK-ACUTE.yml").led_arena["main"]
     lit, places, off_after, overlap, zones = lit or {}, places or {}, off_after or {}, overlap or {}, zones or {}
     camera = camera or (lambda x, y: (x * 10, y * 10))  # upright over the floor: xCm right, yCm down the image
+    columns = SHAPES[shape]
+    old = shape == "older"
     blank = dict.fromkeys(led_arena.COLUMNS, "")
     rows, t = [], 0.0
+    if not old:
+        search = blank | {"state": "search", "width": "720", "height": "540", "meanLevel": "112.4", "darkLevel": "112"}
+        rows += [search | {"brightness": "10"}, search | {"tile": "tile01", "brightness": "10", "peak": "0"},
+                 search | {"brightness": "64"}]
+        for name in arena.tiles:
+            rows += [search | {"tile": name, "brightness": "64", "peak": "230"}, search | {"brightness": "64"}]
 
     def frame(state, tile="", pixels=0, at=None):
         nonlocal t
         t += 0.1
-        row = blank | {"state": state, "tile": tile, "sentHarpTime": f"{t - 0.1:.6f}", "frameHarpTime": f"{t:.6f}",
-                       "width": "720", "height": "540", "meanLevel": "12.5", "pixelsAbove": str(pixels)}
+        row = blank | {"state": state, "tile": tile, "sentHarpTime": f"{t - 0.1:.6f}", "shownHarpTime": f"{t - 0.08:.6f}",
+                       "frameHarpTime": f"{t:.6f}", "width": "720", "height": "540", "meanLevel": "12.5", "pixelsAbove": str(pixels)}
+        if not old:
+            row |= SEARCH | ({"peak": "230"} if state == "lit" else {})
         if pixels and at:
             row |= {"centroidX": f"{at[0]:g}", "centroidY": f"{at[1]:g}", "left": str(int(at[0]) - 5), "top": str(int(at[1]) - 5),
                     "right": str(int(at[0]) + 5), "bottom": str(int(at[1]) + 5)}
@@ -162,7 +183,7 @@ def _tiles(check, lit=None, places=None, off_pixels=0, off_after=None, camera=No
     rows += [blank | r for r in extra]
     check.mkdir(parents=True, exist_ok=True)
     with open(led_arena.path(check, "LedArena-Main"), "w", newline="", encoding="utf-8") as f:
-        f.write(",".join(led_arena.COLUMNS) + "\n" + "".join(",".join(r[c] for c in led_arena.COLUMNS) + "\n" for r in rows))
+        f.write(",".join(columns) + "\n" + "".join(",".join(r[c] for c in columns) + "\n" for r in rows))
     return rows
 
 
@@ -186,15 +207,22 @@ def test_the_arena_plans_its_counted_devices_and_its_led_arena():
     assert [d.name for d in plan.plan(loaded)] == ARENA + ["LedArena-Main"]
 
 
-def test_an_arena_that_works_passes(tmp_path):
-    record = _arena(tmp_path, GOOD_ARENA)
+@pytest.mark.parametrize("shape,levels,peak", [
+    ("confirmed", (64, 156, 112), 230),  # the brightness, threshold and dark level the check's search found
+    ("unconfirmed", (64, 156, 112), 230),  # a check of 18 Dec 2026 that counted settleFrames from the send still judges
+    ("older", (None, None, None), None),  # a check before 18 Dec 2026, which recorded none, still judges
+], ids=["searched", "unconfirmed-check", "older-check"])
+def test_an_arena_that_works_passes(tmp_path, shape, levels, peak):
+    record = _arena(tmp_path, GOOD_ARENA, shape=shape)
     assert record["passed"], record
     assert [d["device"] for d in record["devices"]] == ARENA + ["LedArena-Main"]
     arena = record["devices"][-1]
+    assert (arena["brightness"], arena["threshold"], arena["darkLevel"]) == levels
     assert (arena["lit"], arena["offPixels"], len(arena["tiles"])) == (25, 0, 25)
     assert (arena["cameraRotationDeg"], arena["mirrored"]) == (0.0, False)
-    assert arena["tiles"][0] == {"tile": "tile01", "lit": True, "pixelsAbove": 300, "centroidX": 50.0, "centroidY": 50.0,
-                                 "overlapPixels": 0, "overlapTile": "", "zonePixels": 100, "placeErrorCm": 0.0}
+    assert arena["tiles"][0] == {"tile": "tile01", "lit": True, "pixelsAbove": 300, "peak": peak, "centroidX": 50.0,
+                                 "centroidY": 50.0, "overlapPixels": 0, "overlapTile": "", "zonePixels": 100,
+                                 "placeErrorCm": 0.0}
     json.dumps(record)  # the record's JSON takes every value
 
 
@@ -205,11 +233,16 @@ def test_an_arena_lick_detector_that_did_not_report_fails(tmp_path):
     assert _arena_why(record) == {"LicketySplit-Right": "did not report"}
 
 
-def test_each_dark_tile_is_named(tmp_path):
-    # Fewer than minLitPixels above tileMapping.threshold: a tile that did not light, or lit too dim for the task to map.
-    record = _arena(tmp_path, GOOD_ARENA, lit={"tile07": 0, "tile12": 49})
-    assert _arena_why(record) == {"LedArena-Main": "23 of 25 tiles lit; dark: tile07, tile12 (fewer than 50 pixels above "
-                                                   "tileMapping.threshold 128)"}
+@pytest.mark.parametrize("shape,above", [
+    ("confirmed", "the check's threshold 156 (at brightness 64)"),
+    ("older", "rig.yml's tileMapping.threshold 128, as this older check counted"),
+], ids=["searched", "older-check"])
+def test_each_dark_tile_is_named(tmp_path, shape, above):
+    # Fewer than minLitPixels above the threshold the check found (an older check: rig.yml's fixed one): a tile that did
+    # not light, or lit too dim for the task to map.
+    record = _arena(tmp_path, GOOD_ARENA, lit={"tile07": 0, "tile12": 49}, shape=shape)
+    assert _arena_why(record) == {"LedArena-Main": f"23 of 25 tiles lit; dark: tile07, tile12 (fewer than 50 pixels above "
+                                                   f"{above})"}
     assert [t["tile"] for t in record["devices"][-1]["tiles"] if not t["lit"]] == ["tile07", "tile12"]
 
 
@@ -221,7 +254,7 @@ def test_two_tiles_at_one_place_are_named(tmp_path):
 
 
 def test_the_task_s_rules_are_its_own_numbers():
-    # coen-av-arena TileMapper.cs: TileMapping.MaxSharedLitFraction 0.05, MinZoneMedianFraction 0.7; the two move together.
+    # coen-arena-localization TileMapper.cs: TileMapping.MaxSharedLitFraction 0.05, MinZoneMedianFraction 0.7; the two move together.
     limits = yaml.safe_load(THRESHOLDS.read_text(encoding="utf-8"))["ledArena"]
     assert (limits["maxSharedLitFraction"], limits["minZoneMedianFraction"]) == (0.05, 0.7)
     assert "maxOffPixels" not in limits and "maxOverlapPixels" not in limits
@@ -257,45 +290,88 @@ def test_light_with_every_tile_off_is_recorded_never_failed(tmp_path):
     assert record["devices"][-1]["offPixels"] == 90
 
 
-def test_two_swapped_tiles_are_named(tmp_path):
-    # tile07 and tile09 each seen at the other's place (their LED runs swapped in the wiring or in rig.yml): each lights alone.
-    record = _arena(tmp_path, GOOD_ARENA, places={"tile07": (35, 15), "tile09": (15, 15)})
-    assert _arena_why(record) == {"LedArena-Main": "tile07 and tile09 look swapped"}
-    errors = {t["tile"]: t["placeErrorCm"] for t in record["devices"][-1]["tiles"]}
-    assert (errors["tile07"], errors["tile09"], errors["tile01"]) == (20.0, 20.0, 0.0)
-
-
-def test_one_tile_off_its_place_is_named_with_its_distance(tmp_path):
-    record = _arena(tmp_path, GOOD_ARENA, places={"tile13": (37.3, 25)})
-    assert _arena_why(record) == {"LedArena-Main": "tile13 seen 12.3 cm from its place"}
-
-
-def test_tiles_off_at_the_corners_cannot_pull_the_fit_onto_themselves(tmp_path):
-    # Two corner tiles seen off (light at the image's edge): each is judged by where the other tiles put it, its leave-one-out
-    # residual, so the far one cannot drag the fit and hide the near one (a plain residual names tile25 alone).
-    record = _arena(tmp_path, GOOD_ARENA, places={"tile01": (0.5, 0.5), "tile25": (71.5, 53.5)})
-    assert _arena_why(record) == {"LedArena-Main": "tile01 seen 6.4 cm from its place; tile25 seen 27.8 cm from its place"}
-
-
 def _turned(degrees):
     """A camera turned so the floor's +x points `degrees` counterclockwise on screen, unmirrored, 8 pixels a cm."""
     c, s = np.cos(np.radians(degrees)), np.sin(np.radians(degrees))
     return lambda x, y: (300 + 8 * (x * c + y * s), 300 + 8 * (-x * s + y * c))
 
 
-@pytest.mark.parametrize("camera,seen_as", [
-    (_turned(28.6), (28.6, False)),
-    (lambda x, y: (600 - 10 * x, 30 + 10 * y), (180.0, True)),  # mirrored left to right
-    (lambda x, y: (600 - 10 * x, 520 - 10 * y), (180.0, False)),  # turned round
-    (lambda x, y: (40 + 10 * x, 520 - 10 * y), (0.0, True)),  # mirrored top to bottom
-], ids=["turned", "mirrored", "turned-round", "flipped"])
-def test_a_turned_or_mirrored_camera_passes_records_its_view_and_still_names_a_swap(tmp_path, camera, seen_as):
-    # A mirrored view (a mirrored camera image, or a mirrored layout) is recorded, never failed.
+ROW_BY_ROW = "; with this many wrong the names may be the wrong ones: check the layout row by row"
+
+
+@pytest.mark.parametrize("camera", [None, _turned(7)], ids=["upright", "askew-7"])
+@pytest.mark.parametrize("places,why,errors", [
+    # Their LED runs swapped in the wiring or in rig.yml: each lights alone, each at the other's place.
+    ({"tile07": (35, 15), "tile09": (15, 15)}, "tile07 and tile09 look swapped", {"tile07": 20.0, "tile09": 20.0, "tile01": 0.0}),
+    ({"tile12": (25, 25), "tile13": (15, 25)}, "tile12 and tile13 look swapped", {"tile12": 10.0, "tile13": 10.0, "tile01": 0.0}),
+    # The far corners, each with the leverage to turn a least-squares fit through it (the task-side review, 18 Dec 2026).
+    ({"tile01": (45, 45), "tile25": (5, 5)}, "tile01 and tile25 look swapped", {"tile01": 56.57, "tile25": 56.57, "tile13": 0.0}),
+    # Row 1 each one tile to the right (a firstLed off by a tile's LEDs): the old fit put them at exactly 5.0 cm.
+    ({f"tile{n:02d}": (10 * n + 5, 5) for n in range(1, 6)},
+     "5 tiles are not where rig.yml puts them, starting with tile01, tile02, tile03, tile04" + ROW_BY_ROW,
+     {"tile01": 10.0, "tile05": 10.0, "tile06": 0.0}),
+    # The same with tile06 dark: the old fit, from every tile, bent to the shifted row and named row 2 (tile07 to tile10
+    # seen 5.4 to 6.0 cm off) while row 1 passed.
+    ({f"tile{n:02d}": (10 * n + 5, 5) for n in range(1, 6)} | {"tile06": None},
+     "24 of 25 tiles lit; dark: tile06 (fewer than 50 pixels above the check's threshold 156 (at brightness 64)); 5 tiles "
+     "are not where rig.yml puts them, starting with tile01, tile02, tile03, tile04" + ROW_BY_ROW,
+     {"tile01": 10.0, "tile05": 10.0, "tile07": 0.0, "tile06": None}),
+    ({"tile13": (37.3, 25)}, "tile13 seen 12.3 cm from its place", {"tile13": 12.3, "tile12": 0.0}),
+    # Two corners seen off (light at the image's edge): the far one cannot drag the fit and hide the near one.
+    ({"tile01": (0.5, 0.5), "tile25": (71.5, 53.5)}, "tile01 seen 6.4 cm from its place; tile25 seen 27.8 cm from its place",
+     {"tile01": 6.36, "tile25": 27.83}),
+], ids=["two-apart", "neighbours", "far-corners", "row-shifted", "row-shifted-one-dark", "one-wrong", "corners-off"])
+def test_tiles_off_their_place_are_named_by_where_the_others_put_them(tmp_path, camera, places, why, errors):
+    # The fit starts from the most tiles one affine map through three of them places (led_arena.consensus), then drops the
+    # worst by its leave-one-out residual, so wrong tiles cannot bend it, however the camera is turned. None: a dark tile.
+    dark = {t: 0 for t, at in places.items() if at is None}
+    record = _arena(tmp_path, GOOD_ARENA, places={t: at for t, at in places.items() if at is not None}, camera=camera, lit=dark)
+    assert _arena_why(record) == {"LedArena-Main": why}
+    found = {t["tile"]: t["placeErrorCm"] for t in record["devices"][-1]["tiles"]}
+    assert {t: found[t] for t in errors} == errors
+    assert record["devices"][-1]["cameraRotationDeg"] == (0.0 if camera is None else 7.0)
+
+
+def _way(what, turn, mirrored=False, row="", column=""):
+    """The way-round problem as led_arena.way_round words it (app-rig-control led_map.way_round's words)."""
+    said = [f"rig.yml's first row, tile01 to tile05, runs {row}"] if row else []
+    said += [f"its first column, tile01 to tile21, runs {column}"] if column else []
+    return ((", and ".join(said) + ": " if said else "") + f"rig.yml's tiles are {what} against the camera (the fit "
+            f"{'mirrored, ' if mirrored else ''}turned {turn} degrees, not within maxRotationDeg (10) of 0); renumber "
+            "rig.yml's tiles as the camera sees the floor, tile01 top left, left to right, row by row (or fix the strip's "
+            "wiring to match)")
+
+
+@pytest.mark.parametrize("camera,seen_as,why", [
+    (_turned(7), (7.0, False), None),  # a camera mounted a little askew
+    (_turned(-7), (-7.0, False), None),
+    (_turned(28.6), (28.6, False), _way("turned 29 degrees", 29)),
+    (_turned(90), (90.0, False), _way("turned a quarter turn counterclockwise", 90, row="up the image, not across to the right",
+                                      column="across to the right, not down the image")),
+    (_turned(-90), (-90.0, False), _way("turned a quarter turn clockwise", -90, row="down the image, not across to the right",
+                                        column="across to the left, not down the image")),
+    (lambda x, y: (600 - 10 * x, 520 - 10 * y), (180.0, False),  # the strip wired end to end reversed
+     _way("turned round (180 degrees)", 180, row="across to the left, not across to the right", column="up the image, not down the image")),
+    (lambda x, y: (600 - 10 * x, 30 + 10 * y), (180.0, True),
+     _way("mirrored left to right", 180, True, row="across to the left, not across to the right", column="down the image")),
+    (lambda x, y: (40 + 10 * x, 520 - 10 * y), (0.0, True),
+     _way("mirrored top to bottom", 0, True, row="across to the right", column="up the image, not down the image")),
+    (lambda x, y: (10 * y, 10 * x), (-90.0, True),  # rows for columns: PINK-ACUTE's first LED map, 18 Dec 2026
+     _way("transposed", -90, True, row="down the image, not across to the right", column="across to the right, not down the image")),
+], ids=["askew-7", "askew-minus-7", "turned", "quarter-ccw", "quarter-cw", "turned-round", "mirrored", "flipped", "transposed"])
+def test_a_layout_turned_or_mirrored_against_the_camera_fails_saying_how_and_still_names_a_swap(tmp_path, camera, seen_as, why):
+    # rig.yml's tiles are numbered as the overhead camera sees the floor, so a right rig.yml fits unmirrored and within
+    # maxRotationDeg of 0 however the camera is mounted: any other view is rig.yml or the wiring against the camera.
     good = _arena(tmp_path / "good", GOOD_ARENA, camera=camera)
-    assert good["passed"]
+    assert _arena_why(good) == ({"LedArena-Main": why} if why else {})
     assert (good["devices"][-1]["cameraRotationDeg"], good["devices"][-1]["mirrored"]) == seen_as
     swapped = _arena(tmp_path / "swapped", GOOD_ARENA, camera=camera, places={"tile03": (45, 25), "tile15": (25, 5)})
-    assert _arena_why(swapped) == {"LedArena-Main": "tile03 and tile15 look swapped"}
+    assert _arena_why(swapped) == {"LedArena-Main": (why + "; " if why else "") + "tile03 and tile15 look swapped"}
+
+
+def test_the_rotation_limit_is_a_named_threshold():
+    limits = yaml.safe_load(THRESHOLDS.read_text(encoding="utf-8"))["ledArena"]
+    assert limits["maxRotationDeg"] == 10  # app-rig-control led_map.ROTATION_LIMIT_DEG, the task's ArenaCoordinates.MaxRotationDeg
 
 
 @pytest.mark.parametrize("degrees", [0, 30, -30, 90, 150])
@@ -375,16 +451,21 @@ def test_tiles_scattered_against_rig_yml_fail_whole_naming_none():
     seen = {t: tuple(rng.uniform(0, 500, 2)) for t in centres}
     errors, problems, seen_as = led_arena.places(seen, centres, 5)
     assert len(errors) == 25 and problems == [NO_FIT] and seen_as == {}
+    # Nor is the way round said, with no fit to say it.
+    assert led_arena.way_round(centres, seen_as, 10) == ""
 
 
-def test_a_fit_not_found_says_only_that_none_was_found(tmp_path):
-    # 17 of 25 tiles right, 8 seen at each other's places: the greedy dropping stops at half the tiles with one kept tile
-    # still off, so no fit is found though one exists; the message claims no more than that.
+def test_the_fit_starts_from_the_tiles_one_map_agrees_on(tmp_path):
+    # 17 of 25 tiles right, 8 seen at each other's places: dropping the worst from a fit of every tile alone stopped at half
+    # the tiles with one kept tile still off, and found no fit (before 18 Dec 2026); the consensus starts from the 17.
     moved = {"tile09": "tile24", "tile02": "tile23", "tile22": "tile02", "tile04": "tile25", "tile25": "tile04",
              "tile24": "tile03", "tile03": "tile22", "tile23": "tile09"}
     tiles = rig.load(FIXTURES / "PINK-ACUTE.yml").led_arena["main"].tiles
     record = _arena(tmp_path, GOOD_ARENA, places={a: (tiles[b].x_cm, tiles[b].y_cm) for a, b in moved.items()})
-    assert _arena_why(record) == {"LedArena-Main": NO_FIT}
+    assert _arena_why(record) == {"LedArena-Main": "8 tiles are not where rig.yml puts them, starting with tile02, tile03, "
+                                                   "tile04, tile09" + ROW_BY_ROW}
+    errors = {t["tile"]: t["placeErrorCm"] for t in record["devices"][-1]["tiles"]}
+    assert all(errors[t] == 0.0 for t in tiles if t not in moved)
 
 
 def test_the_tiles_unmeasured_fail_saying_why(tmp_path):
@@ -395,15 +476,59 @@ def test_the_tiles_unmeasured_fail_saying_why(tmp_path):
     check = _raw(tmp_path / "b", GOOD_ARENA)
     from coen_qc_preflight_rig import led_arena
 
-    led_arena.path(check, "LedArena-Main").write_text(",".join(led_arena.COLUMNS) + "\n" + "error" + "," * 18 +
+    led_arena.path(check, "LedArena-Main").write_text(",".join(led_arena.COLUMNS) + "\n" + "error" + "," * (len(led_arena.COLUMNS) - 1) +
                                                       "LedArena-Main's camera is Camera-Face in rig.yml\n", encoding="utf-8")
     record = judge.judge(FIXTURES / "PINK-ACUTE.yml", check, THRESHOLDS, "PINK-ACUTE", "abc")
     assert _arena_why(record) == {"LedArena-Main": "LedArena-Main's camera is Camera-Face in rig.yml"}
+    assert "brightness" not in record["devices"][-1]  # nothing measured, no levels
     late = _arena(tmp_path / "c", GOOD_ARENA + [("LedArena-Main", "error", "", "its part did not finish")])
     assert _arena_why(late) == {"LedArena-Main": "its part did not finish"}
     check = _raw(tmp_path / "d", GOOD_ARENA)
     led_arena.path(check, "LedArena-Main").write_text("device,measure\n", encoding="utf-8")
     assert "LedArena-Main.csv does not read" in _arena_why(judge.judge(FIXTURES / "PINK-ACUTE.yml", check, THRESHOLDS, "PINK-ACUTE", "abc"))["LedArena-Main"]
+
+
+DIM_AT_255 = ("the camera sees no tile even at brightness 255: each tile alone needs a peak grey level of 152 or more (the "
+              "dark level 112 plus PeakMargin 40) and tile01 (peak 0) tile02 (peak 0) did not: check the camera's infrared "
+              "filter and lens cap and exposure and that the LEDs light")
+
+
+def test_an_arena_whose_search_found_no_brightness_fails_with_its_error_row(tmp_path):
+    # Preflight.cs TileCheck: no tile seen even at 255 ends the file with the search's rows and one error row naming the
+    # tiles still dim, as the task's tile mapper stops; the record keeps the last brightness tried and the dark level.
+    from coen_qc_preflight_rig import led_arena
+
+    check = _raw(tmp_path, GOOD_ARENA)
+    blank = dict.fromkeys(led_arena.COLUMNS, "")
+    search = blank | {"state": "search", "width": "720", "height": "540", "meanLevel": "112.4", "darkLevel": "112"}
+    rows = [search | {"brightness": "10"}] + [search | {"tile": "tile01", "brightness": str(b), "peak": "0"}
+                                              for b in (10, 16, 32, 64, 128)]
+    rows += [search | {"tile": t, "brightness": "255", "peak": "0"} for t in ("tile01", "tile02")]
+    rows += [blank | {"state": "error", "brightness": "255", "darkLevel": "112", "detail": DIM_AT_255}]
+    led_arena.path(check, "LedArena-Main").write_text(
+        ",".join(led_arena.COLUMNS) + "\n" + "".join(",".join(r[c] for c in led_arena.COLUMNS) + "\n" for r in rows),
+        encoding="utf-8")
+    record = judge.judge(FIXTURES / "PINK-ACUTE.yml", check, THRESHOLDS, "PINK-ACUTE", "abc")
+    assert _arena_why(record) == {"LedArena-Main": DIM_AT_255}
+    arena = record["devices"][-1]
+    assert (arena["brightness"], arena["threshold"], arena["darkLevel"]) == (255, None, 112)
+    json.dumps(record)
+
+
+def test_pink_acute_s_check_that_counted_from_the_send_still_judges(tmp_path):
+    # PINK-ACUTE, 18 Dec 2026 08:50 (this branch before the arena's confirmation was waited for): tile01, the first tile
+    # lit after the all-off frame carrying each new brightness, measured 33 ms (5 frames at 150 Hz) after its send, before
+    # the brightness packet, its frame and the show were done, so it read dim at every brightness (0, then 112 at 255) while
+    # the LED map saw its 16 LEDs peak 176 to 245 at 64.
+    check = _raw(tmp_path, GOOD_ARENA)
+    led_arena.path(check, "LedArena-Main").write_bytes(
+        (FIXTURES / "led-arena-pink-acute-20261218-085047" / "LedArena-Main.csv").read_bytes())
+    record = judge.judge(FIXTURES / "PINK-ACUTE.yml", check, THRESHOLDS, "PINK-ACUTE", "abc")
+    assert _arena_why(record) == {"LedArena-Main": "at brightness 255 the other tiles showed but tile01 (peak 112) peaked "
+                                                   "under 150 (the dark level 110 plus PeakMargin 40): check those tiles' "
+                                                   "LEDs and wiring"}
+    arena = record["devices"][-1]
+    assert (arena["brightness"], arena["threshold"], arena["darkLevel"]) == (255, None, 110)
 
 
 def test_a_retest_of_the_led_arena_alone_judges_its_tiles_only(tmp_path):

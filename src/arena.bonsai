@@ -80,7 +80,7 @@
       <Expression xsi:type="IncludeWorkflow" Path="CoenRigs.Blocks:ArenaHardwareTaps.bonsai" />
       <Expression xsi:type="GroupWorkflow">
         <Name>LedArenaTiles</Name>
-        <Description>Proves every tile of the LED arena lights, as the overhead camera sees it, for the judge (coen_qc_preflight_rig.led_arena), at each check of LedArena-Main (CheckStarted, ChecksOfKind ledArena): from the check's start CheckTiles sends LedArena-Main.Commands every tile off, then each rig.yml tile white (LedFrame.FromTiles against the arena's entry, LedArena-Main), then off, as the task's tile mapper does, each state measured on Camera-Overhead.Data's frame rig.yml's tileMapping.settleFrames frames after it is sent: the frame's mean level, its pixels above tileMapping.threshold with their centroid and bounding box, the pixels an earlier tile already had, and the Harp times, each a row of the check's LedArena-Main.csv. Then every tile off, the file closed, and PartDone into CheckPartDone once it is closed. 25 tiles at 5 settle frames is 256 frames, 5.1 s at 50 frames a second; CheckTiles ends itself, every tile off and an error row written, at 55 s, inside the check's 60 s part deadline. LedArena-Main.Commands is the piece's BehaviorSubject, which the part's end leaves open.</Description>
+        <Description>Proves every tile of the LED arena lights, as the overhead camera sees it, for the judge (coen_qc_preflight_rig.led_arena), at each check of LedArena-Main (CheckStarted, ChecksOfKind ledArena): from the check's start CheckTiles sends LedArena-Main.Commands every tile off, then each rig.yml tile white (LedFrame.FromTiles against the arena's entry, LedArena-Main), then off, as the task's tile mapper does, first in the task's search for a brightness and threshold, then at those found, each state measured on Camera-Overhead.Data's frame rig.yml's tileMapping.settleFrames frames from the first after the arena said it showed it (its Arduino's Bitmask shown line on LedArena-Main.Data, not the send: a new brightness's packet, the frame and the LEDs' update take longer than 5 frames at 150 Hz): the frame's mean level, its pixels above the threshold found with their centroid and bounding box, the pixels an earlier tile already had, and the Harp times, each a row of the check's LedArena-Main.csv. Then every tile off, the file closed, and PartDone into CheckPartDone once it is closed. CheckTiles ends itself, every tile off and an error row written, when the arena has not said it showed a state within 3 s (ShownSeconds), and at 55 s, inside the check's 60 s part deadline. LedArena-Main.Commands is the piece's BehaviorSubject, which the part's end leaves open.</Description>
         <Workflow>
           <Nodes>
             <Expression xsi:type="SubscribeSubject">
@@ -111,6 +111,9 @@
                   <Expression xsi:type="SubscribeSubject">
                     <Name>ArenaCheck</Name>
                   </Expression>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>LedArena-Main.Data</Name>
+                  </Expression>
                   <Expression xsi:type="Combinator">
                     <Combinator xsi:type="p1:CheckTiles">
                       <p1:Camera>Camera-Overhead</p1:Camera>
@@ -133,13 +136,14 @@
                 </Nodes>
                 <Edges>
                   <Edge From="0" To="1" Label="Source1" />
-                  <Edge From="2" To="5" Label="Source1" />
-                  <Edge From="3" To="5" Label="Source2" />
-                  <Edge From="4" To="5" Label="Source3" />
-                  <Edge From="5" To="6" Label="Source1" />
-                  <Edge From="6" To="8" Label="Source1" />
-                  <Edge From="7" To="8" Label="Source2" />
-                  <Edge From="8" To="9" Label="Source1" />
+                  <Edge From="2" To="6" Label="Source1" />
+                  <Edge From="3" To="6" Label="Source2" />
+                  <Edge From="4" To="6" Label="Source3" />
+                  <Edge From="5" To="6" Label="Source4" />
+                  <Edge From="6" To="7" Label="Source1" />
+                  <Edge From="7" To="9" Label="Source1" />
+                  <Edge From="8" To="9" Label="Source2" />
+                  <Edge From="9" To="10" Label="Source1" />
                 </Edges>
               </Workflow>
             </Expression>

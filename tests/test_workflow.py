@@ -373,7 +373,9 @@ def test_the_led_arena_s_tiles_are_the_check_s_led_arena_main_csv():
     names = [n.findtext(W + "Name") for n in inner]
     (tiles,) = [i for i, n in enumerate(inner) if _combinator(n) == "p1:CheckTiles"]
     feeds = {label: names[a] for a, b, label in inner_edges if b == tiles}
-    assert feeds == {"Source1": "Camera-Overhead.Data", "Source2": "LedArena-Main", "Source3": names[1]}
+    # Source4: the lines the arena's Arduino sends, whose Bitmask shown line starts each state's settleFrames (18 Dec 2026).
+    assert feeds == {"Source1": "Camera-Overhead.Data", "Source2": "LedArena-Main", "Source3": names[1],
+                     "Source4": "LedArena-Main.Data"}
     (send,) = [b for a, b, _ in inner_edges if a == tiles]
     assert (inner[send].get(XSI), names[send]) == ("MulticastSubject", "LedArena-Main.Commands")
     (done,) = [i for i, n in enumerate(inner) if _combinator(n) == "dev:PartDone"]
@@ -382,12 +384,30 @@ def test_the_led_arena_s_tiles_are_the_check_s_led_arena_main_csv():
     fixture = yaml.safe_load((ROOT / "tests" / "fixtures" / "PINK-ACUTE.yml").read_text(encoding="utf-8"))
     arena = fixture["ledArena"]["main"]
     assert settings["Camera"] == arena["camera"] == "Camera-Overhead"  # ArenaHardware's one camera
-    # PINK-ACUTE: (2 x 25 tiles + 1) states x 5 settle frames + 1 frames at 50 frames/s, 5.1 s, and the 1 s close, end well
-    # inside the part's own limit, which ends inside the check's 60 s part deadline.
-    frames = (2 * len(arena["tiles"]) + 1) * arena["tileMapping"]["settleFrames"] + 1
-    seconds = frames / fixture["behaviorBoard"]["main"]["cameraTriggerController"]["trigger0Frequency"]
-    assert seconds + 1 < 10 < float(settings["LimitSeconds"]) < 60
+    # The search (the task's: rig.yml's brightness, then each of TileCheck.Ladder above it) at its worst, every brightness
+    # tried through to its last tile (1 + 2 x tiles states a brightness), then the pass (2 x tiles + 1 states): 352 states
+    # for PINK-ACUTE's 25 tiles from brightness 10 (6 brightnesses). Each state waits for the arena to say it showed it,
+    # then settleFrames frames from the first frame after: at most SHOWN_S + settleFrames / rate. SHOWN_S is the arena's
+    # answer: its bitmask packet (5.0 ms at 115200 baud), FastLED.show (about 12 ms at 400 LEDs), the answer back, and at a
+    # new brightness its packet's round trip first (lib-coen-rigs led-arena.md: the light changes about 20 ms after the
+    # frame is written). With the first frame and the 1 s close it ends inside the part's own limit, which ends inside the
+    # check's 60 s part deadline: at the fixture's 50 frames/s and settleFrames 5, and at the rig's 150 with the 15
+    # PINK-ACUTE's rig.yml now has (18 Dec 2026), each 352 x (0.03 + 0.1) s, 45.8 s.
+    shown_s = 0.03
     cs = (ROOT / "src" / "TaskLogic" / "Preflight.cs").read_text(encoding="utf-8")
+    ladder = [int(b) for b in re.search(r"int\[\] Ladder = \{ ([\d, ]+) \};", cs).group(1).split(",")]
+    assert ladder == [1, 2, 4, 8, 16, 32, 64, 128, 255]  # the task's TileMapping.Ladder (coen-arena-localization TileMapper.cs)
+    tried = 1 + len([b for b in ladder if b > arena["brightness"]])
+    states = 1 + 2 * len(arena["tiles"]) * tried + 2 * len(arena["tiles"]) + 1
+    assert (tried, states) == (6, 352)
+    rate = fixture["behaviorBoard"]["main"]["cameraTriggerController"]["trigger0Frequency"]
+    assert (rate, arena["tileMapping"]["settleFrames"]) == (50, 5)
+    for frames_s, settle in ((rate, arena["tileMapping"]["settleFrames"]), (150, 15)):
+        seconds = 1 / frames_s + states * (shown_s + settle / frames_s)
+        assert seconds + 1 < float(settings["LimitSeconds"]) < 60, (frames_s, settle, seconds)
+    # A state the arena never says it showed ends the part well inside its limit, after the piece's own 2 s wait.
+    shown_limit = float(re.search(r"const double DefaultShownSeconds = ([\d.]+);", cs).group(1))
+    assert 2 < shown_limit < float(settings["LimitSeconds"]) / 10
     assert f'const string Header = "{",".join(led_arena.COLUMNS)}";' in cs
     assert 'Path.Combine(check.Folder, arena + ".csv")' in cs and led_arena.path(Path("C:/c/20261216-120000"), "LedArena-Main").name == "LedArena-Main.csv"
     top = [e.findtext(W + "Name") or e.get("Path") for e in wf.root.find(W + "Workflow").find(W + "Nodes")]
