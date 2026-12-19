@@ -43,7 +43,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "coen-rigs", url = "https://github.com/Coen-Lab/lib-coen-rigs/releases/download/v2.4.0/coen_rigs-2.4.0-py3-none-any.whl" },
+    { name = "coen-rigs", url = "https://github.com/Coen-Lab/lib-coen-rigs/releases/download/v2.5.0/coen_rigs-2.5.0-py3-none-any.whl" },
     { name = "matplotlib", specifier = ">=3.11.2" },
     { name = "numpy" },
     { name = "pyyaml" },
@@ -54,22 +54,24 @@ dev = [{ name = "pytest" }]
 
 [[package]]
 name = "coen-rigs"
-version = "2.4.0"
-source = { url = "https://github.com/Coen-Lab/lib-coen-rigs/releases/download/v2.4.0/coen_rigs-2.4.0-py3-none-any.whl" }
+version = "2.5.0"
+source = { url = "https://github.com/Coen-Lab/lib-coen-rigs/releases/download/v2.5.0/coen_rigs-2.5.0-py3-none-any.whl" }
 dependencies = [
     { name = "jsonschema" },
+    { name = "numpy" },
     { name = "pydantic" },
     { name = "pydantic-yaml" },
     { name = "pyyaml" },
     { name = "swc-aeon" },
 ]
 wheels = [
-    { url = "https://github.com/Coen-Lab/lib-coen-rigs/releases/download/v2.4.0/coen_rigs-2.4.0-py3-none-any.whl", hash = "sha256:ec156b8c85bc49711b7a26c1e6302fe817be214df1da33fc4526905a7175e034" },
+    { url = "https://github.com/Coen-Lab/lib-coen-rigs/releases/download/v2.5.0/coen_rigs-2.5.0-py3-none-any.whl", hash = "sha256:19fae9f1449c024d6950d5a15afbe9eff4cd82114ef4bac53cee6abf325f93b7" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "jsonschema", specifier = ">=4.26.0" },
+    { name = "numpy", specifier = ">=1.26" },
     { name = "numpy", marker = "extra == 'zapit'", specifier = ">=1.26" },
     { name = "opencv-python", marker = "extra == 'zapit'", specifier = ">=4.9" },
     { name = "pydantic", specifier = ">=2.12.3" },
