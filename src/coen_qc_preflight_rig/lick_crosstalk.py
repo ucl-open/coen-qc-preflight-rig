@@ -1,0 +1,127 @@
+"""Lick crosstalk: a contact on one spout that also registers on the other spout's detector.
+
+Each spout has its own LicketySplit board; its LickState register (32) is one event a change, high while something
+touches the spout, raw-logged by RecordHarpDevices as `LicketySplit-<Key>\\LicketySplit-<Key>_32_<DateTime>.bin` on
+the Harp clock. A bridge between the two spouts' sense lines (water, or a wire) makes a contact on spout A drive B's
+detector high too: B's onsets then start inside A's contacts, a fraction of a millisecond to some 15 ms after A's
+onset, and only one way (BLUE-OPTO-2 from 16 Dec 2026: right onsets inside left contacts, never the reverse, on
+unchanged code and registers). A mouse licking both spouts in quick succession does neither: its tongue reaches the
+second spout tens of milliseconds later at the soonest, and what few onsets fall close come both ways.
+
+So for each ordered pair (A, B), B's onsets `coupled` to A are those starting 0 to `windowMs` after A's last onset and,
+where A's offsets are known, while A is still in contact; `reverse` counts the same the other way. A pair fails when
+`coupled` is at least `minCoupled` and at least `minRatio` times `reverse` + 1 (config/thresholds.yml `lickCrosstalk`,
+chosen from 483 runs on the four domes, 20 Nov to 23 Dec 2026, as its comment says). Onsets alone (an experiment
+summary's licks) are judged by the window alone.
+"""
+
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+REGISTER = 32  # LickState
+EVENT, TIMESTAMPED = 3, 0x10
+
+
+@dataclass(frozen=True)
+class Contacts:
+    """One detector's contacts: onset times, seconds on the Harp clock, sorted; off the matching offsets (the same
+    length; a contact still on at the end has none and ends at infinity), None when only onsets are known."""
+
+    on: np.ndarray
+    off: np.ndarray | None = None
+
+
+def harp_events(data: bytes, address: int = REGISTER) -> list[tuple[float, int]]:
+    """(seconds, first payload byte) of each whole timestamped event for `address` in a Harp dump: byte 0 the message
+    type (3 an event), 1 the length of the rest, 2 the address, 4 the payload type (0x10 timestamped), then u32 seconds
+    and u16 ticks of 32 us, the payload and a checksum. Other messages are skipped by their length, a cut-off last one
+    dropped."""
+    out, i = [], 0
+    while i + 2 <= len(data):
+        end = i + 2 + data[i + 1]
+        if end > len(data):
+            break
+        if data[i] == EVENT and data[i + 1] >= 10 and data[i + 2] == address and data[i + 4] & TIMESTAMPED:
+            seconds = int.from_bytes(data[i + 5:i + 9], "little") + int.from_bytes(data[i + 9:i + 11], "little") * 32e-6
+            out.append((seconds, data[i + 11]))
+        i = end
+    return out
+
+
+def contacts(events: list[tuple[float, int]]) -> Contacts:
+    """A detector's contacts from its LickState events in time order: on when any detector bit goes from clear to set,
+    off when all are clear again. Starts from no contact, so a first event already low is no offset."""
+    on, off, touching = [], [], False
+    for seconds, value in events:
+        if value and not touching:
+            on.append(seconds)
+        elif not value and touching:
+            off.append(seconds)
+        touching = bool(value)
+    if touching:
+        off.append(np.inf)
+    return Contacts(np.array(on, dtype=float), np.array(off, dtype=float))
+
+
+def read_contacts(paths: list[Path]) -> Contacts:
+    """One detector's contacts from its register-32 files, read in name order (their `<DateTime>`)."""
+    events = [e for p in sorted(paths, key=lambda p: p.name) for e in harp_events(Path(p).read_bytes())]
+    return contacts(events)
+
+
+def coupled_latencies(a: Contacts, b_on: np.ndarray, window_s: float) -> np.ndarray:
+    """Seconds from A's onset to each of B's onsets that start 0 to window_s after A's last onset at or before it and,
+    where A's offsets are known, before that contact ends."""
+    b_on = np.asarray(b_on, dtype=float)
+    if not len(a.on) or not len(b_on):
+        return np.array([])
+    i = np.searchsorted(a.on, b_on, side="right") - 1
+    seen = i >= 0
+    lag = b_on[seen] - a.on[i[seen]]
+    keep = lag <= window_s
+    if a.off is not None:
+        keep &= b_on[seen] < a.off[i[seen]]
+    return lag[keep]
+
+
+def pair(a_name: str, a: Contacts, b_name: str, b: Contacts, limits: dict) -> dict:
+    """One direction's entry: `from` A `to` B, `coupled` (B's onsets coupled to A) of `onsets` (B's), `reverse` (A's
+    coupled to B), `medianLatencyMs` (null with none coupled), `ok` and `why`."""
+    window = limits["windowMs"] / 1000
+    lags = coupled_latencies(a, b.on, window)
+    reverse = len(coupled_latencies(b, a.on, window))
+    coupled = len(lags)
+    entry = {"from": a_name, "to": b_name, "coupled": coupled, "onsets": len(b.on), "reverse": reverse,
+             "medianLatencyMs": round(float(np.median(lags)) * 1000, 2) if coupled else None}
+    bridged = coupled >= limits["minCoupled"] and coupled >= limits["minRatio"] * (reverse + 1)
+    entry["ok"] = not bridged
+    entry["why"] = (f"{coupled} of {b_name}'s {len(b.on)} onsets started within {limits['windowMs']:g} ms of a "
+                    f"{a_name} contact (median {entry['medianLatencyMs']:g} ms after it), {reverse} the other way: a "
+                    f"contact on {a_name}'s spout registers on {b_name}'s; look for water or a wire bridging the "
+                    f"spouts") if bridged else ""
+    return entry
+
+
+def judge(detectors: dict[str, Contacts], limits: dict) -> list[dict]:
+    """Every ordered pair of detectors (by name), each direction judged on its own."""
+    names = sorted(detectors)
+    return [pair(a, detectors[a], b, detectors[b], limits) for a in names for b in names if a != b]
+
+
+def record(experiment: Path, detectors: dict[str, Contacts], limits: dict) -> dict:
+    """A run's verdict: `version` 1, `experiment` (its folder's name), `passed`, `limits` as judged and `pairs` (judge's)."""
+    pairs = judge(detectors, limits)
+    return {"version": 1, "experiment": Path(experiment).name, "passed": all(p["ok"] for p in pairs),
+            "limits": dict(limits), "pairs": pairs}
+
+
+def experiment_detectors(experiment: Path) -> dict[str, Contacts]:
+    """Each `LicketySplit-*` folder of an experiment folder with a register-32 file, as its contacts."""
+    found = {}
+    for folder in sorted(Path(experiment).glob("LicketySplit-*")):
+        files = sorted(folder.glob(f"{folder.name}_{REGISTER}_*.bin"))
+        if files:
+            found[folder.name] = read_contacts(files)
+    return found

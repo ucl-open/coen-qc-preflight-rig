@@ -4,6 +4,15 @@ behaviorBoard: { minMessages: 1 }           # Harp messages in the check's windo
 timestampGeneratorGen3: { minMessages: 1 }
 stepperDriver: { minMessages: 1 }
 licketySplit: { minMessages: 1 }
+# lickCrosstalk: a contact on one spout registering on the other spout's detector (a water or electrical bridge), judged
+# over a run's lick files by coen_qc_preflight_rig.lick_crosstalk (`licks`), never by the check. Per direction A to B:
+# B's onsets starting 0 to windowMs after A's onset (and inside A's contact, where its offsets are known) are coupled;
+# the direction fails at minCoupled or more, and minRatio times the reverse count + 1. From 483 runs on the four domes,
+# 20 Nov to 23 Dec 2026 (summary onsets): no run off BLUE-OPTO-2's fault went past 13 coupled with the ratio met (that
+# run was on BLUE-OPTO-2, 14 Dec), and the most coupled, 31, came with 19 the other way (GREEN-DOME-1, a mouse licking
+# both spouts); BLUE-OPTO-2 from 16 Dec had 12 runs at 63 to 2979, the reverse 0 to 55. 20 ms takes in the weak
+# coupling's 5 to 15 ms latency; a mouse's tongue reaches the other spout later.
+lickCrosstalk: { windowMs: 20, minCoupled: 20, minRatio: 4 }
 # camera: frames per second over the frequency of the trigger whose wiring line (CameraTrigger) names the camera; a
 # PylonCamera no line names runs free, held to freeRunningRateFraction of its pfsPath's AcquisitionFrameRate.
 camera: { minRateFraction: 0.98, freeRunningRateFraction: 0.90 }

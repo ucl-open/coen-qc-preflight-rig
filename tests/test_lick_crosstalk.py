@@ -1,0 +1,129 @@
+"""Lick crosstalk between the two spouts' detectors: synthetic streams, and two real ones cut short (BLUE-OPTO-2's
+bridged left-to-right contacts of 23 Dec 2026, raw register-32 files; GREEN-DOME-1's 23 Nov 2026 run, a mouse licking
+both spouts, onsets from its summary)."""
+
+import csv
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+import yaml
+
+from coen_qc_preflight_rig import cli
+from coen_qc_preflight_rig import lick_crosstalk as lc
+
+FIXTURES = Path(__file__).parent / "fixtures" / "lick-crosstalk"
+BRIDGED = FIXTURES / "blue-opto-2-2026-12-23-bridged"
+TWO_SPOUTS = FIXTURES / "green-dome-1-2026-11-23-two-spouts.csv"
+LIMITS = yaml.safe_load((Path(__file__).parents[1] / "config" / "thresholds.yml").read_text(encoding="utf-8"))["lickCrosstalk"]
+L, R = "LicketySplit-Left", "LicketySplit-Right"
+
+
+def licks(onsets, ms=40.0) -> lc.Contacts:
+    on = np.asarray(onsets, dtype=float)
+    return lc.Contacts(on, on + ms / 1000)
+
+
+def direction(pairs, a):
+    return next(p for p in pairs if p["from"] == a)
+
+
+EVERY = np.arange(100) * 0.15  # a lick each 150 ms, 40 ms long
+
+
+def test_a_bridge_fails_its_direction_only():
+    pairs = lc.judge({L: licks(EVERY), R: licks(EVERY + 0.001, ms=30)}, LIMITS)
+    left = direction(pairs, L)
+    assert (left["coupled"], left["onsets"], left["reverse"], left["ok"]) == (100, 100, 0, False)
+    assert left["medianLatencyMs"] == pytest.approx(1.0)
+    assert "LicketySplit-Left's spout registers on LicketySplit-Right's" in left["why"]
+    assert direction(pairs, R)["ok"] and direction(pairs, R)["coupled"] == 0
+
+
+def test_a_mouse_alternating_spouts_is_not_coupled():
+    # the tongue on the right spout 60 ms after the left onset, the left contact over at 40 ms
+    pairs = lc.judge({L: licks(EVERY), R: licks(EVERY + 0.06)}, LIMITS)
+    assert [(p["coupled"], p["ok"]) for p in pairs] == [(0, True), (0, True)]
+
+
+def test_a_mouse_touching_both_spouts_at_once_both_ways_passes():
+    # each spout first half the time, the other 2 ms later, inside the first's contact
+    left = np.r_[EVERY[:50], EVERY[50:] + 0.002]
+    right = np.r_[EVERY[:50] + 0.002, EVERY[50:]]
+    pairs = lc.judge({L: licks(left), R: licks(right)}, LIMITS)
+    assert [(p["coupled"], p["reverse"], p["ok"]) for p in pairs] == [(50, 50, True), (50, 50, True)]
+
+
+def test_an_onset_past_the_window_or_after_the_contact_is_not_coupled():
+    a = licks([0.0], ms=40)
+    assert len(lc.coupled_latencies(a, [0.030], 0.020)) == 0  # inside the contact, past 20 ms
+    short = licks([0.0], ms=5)
+    assert len(lc.coupled_latencies(short, [0.008], 0.020)) == 0  # inside the window, the contact over
+    assert len(lc.coupled_latencies(lc.Contacts(short.on), [0.008], 0.020)) == 1  # onsets alone: the window decides
+    assert len(lc.coupled_latencies(a, [-0.001], 0.020)) == 0  # before any contact
+
+
+@pytest.mark.parametrize("n, ok", [(LIMITS["minCoupled"] - 1, True), (LIMITS["minCoupled"], False)])
+def test_minCoupled_is_where_a_direction_fails(n, ok):
+    assert direction(lc.judge({L: licks(EVERY), R: licks(EVERY[:n] + 0.001)}, LIMITS), L)["ok"] is ok
+
+
+def test_the_reverse_count_raises_the_bar():
+    # 30 coupled one way, 10 the other: under minRatio times 11
+    left = np.r_[EVERY[:30], EVERY[30:40] + 0.002]
+    right = np.r_[EVERY[:30] + 0.002, EVERY[30:40]]
+    assert direction(lc.judge({L: licks(left), R: licks(right)}, LIMITS), L)["ok"]
+
+
+def message(seconds: float, value: int, address: int = 32) -> bytes:
+    body = bytes([3, 11, address, 255, 0x10]) + int(seconds).to_bytes(4, "little") + \
+        round((seconds % 1) / 32e-6).to_bytes(2, "little") + bytes([value])
+    return body + bytes([sum(body) & 0xFF])
+
+
+def test_harp_events_reads_its_register_and_drops_a_cut_off_message():
+    data = message(10.5, 1) + message(10.6, 1, address=33) + message(10.54, 0) + message(11.0, 1)[:7]
+    events = lc.harp_events(data)
+    assert [v for _, v in events] == [1, 0]
+    assert events[0][0] == pytest.approx(10.5, abs=32e-6)
+
+
+def test_contacts_end_at_infinity_when_still_on_and_ignore_a_first_low():
+    c = lc.contacts([(1.0, 0), (2.0, 1), (2.04, 0), (3.0, 1)])
+    assert list(c.on) == [2.0, 3.0] and list(c.off) == [2.04, np.inf]
+
+
+def test_a_real_bridged_run_fails_left_to_right_only():
+    detectors = lc.experiment_detectors(BRIDGED)
+    assert sorted(detectors) == [L, R] and len(detectors[L].on) == 150
+    pairs = lc.judge(detectors, LIMITS)
+    left, right = direction(pairs, L), direction(pairs, R)
+    assert not left["ok"] and left["coupled"] >= 0.9 * left["onsets"] and left["medianLatencyMs"] < 2
+    assert right["ok"] and right["coupled"] <= 2
+
+
+def test_a_real_mouse_licking_both_spouts_passes():
+    with open(TWO_SPOUTS, newline="", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    detectors = {name: lc.Contacts(np.sort([float(r["harpTime"]) for r in rows if r["device"] == name])) for name in (L, R)}
+    assert 300 <= len(rows) <= 500
+    pairs = lc.judge(detectors, LIMITS)
+    assert all(p["ok"] for p in pairs)
+    assert min(p["coupled"] for p in pairs) >= 5  # close onsets there are, both ways
+
+
+def test_the_licks_command_writes_the_run_record(tmp_path):
+    out = tmp_path / "licks.json"
+    assert cli.main(["licks", str(BRIDGED), str(out)]) == 1
+    record = json.loads(out.read_text(encoding="utf-8"))
+    assert (record["version"], record["experiment"], record["passed"]) == (1, BRIDGED.name, False)
+    assert record["limits"] == LIMITS
+    assert [p["ok"] for p in record["pairs"]] == [False, True]
+
+
+def test_the_licks_command_needs_two_detectors(tmp_path, capsys):
+    (tmp_path / L).mkdir()
+    (tmp_path / L / f"{L}_32_2026-12-23T10-40-39+00-00.bin").write_bytes(message(1.0, 1))
+    assert cli.main(["licks", str(tmp_path), str(tmp_path / "out.json")]) == 3
+    assert "two needed" in capsys.readouterr().err and not (tmp_path / "out.json").exists()
