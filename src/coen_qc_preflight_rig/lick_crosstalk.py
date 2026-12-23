@@ -9,8 +9,10 @@ unchanged code and registers). A mouse licking both spouts in quick succession d
 second spout tens of milliseconds later at the soonest, and what few onsets fall close come both ways.
 
 So for each ordered pair (A, B), B's onsets `coupled` to A are those starting 0 to `windowMs` after A's last onset and,
-where A's offsets are known, while A is still in contact; `reverse` counts the same the other way. A pair fails when
-`coupled` is at least `minCoupled` and at least `minRatio` times `reverse` + 1 (config/thresholds.yml `lickCrosstalk`,
+where A's offsets are known, while A is still in contact; `reverse` counts the same the other way. A pair is one way when
+`coupled` is at least `minRatio` times `reverse` + 1, and fails, one way, by its `rule`: `count`, `coupled` at least
+`minCoupled`; or `share`, `coupled` at least `minShareCoupled` and `minShare` of B's onsets (a detector that barely
+fires but almost only inside the other's contacts, as a single-spout mouse's right one) (config/thresholds.yml `lickCrosstalk`,
 chosen from 483 runs on the four domes, 20 Nov to 23 Dec 2026, as its comment says). Onsets alone (an experiment
 summary's licks) are judged by the window alone.
 """
@@ -88,19 +90,26 @@ def coupled_latencies(a: Contacts, b_on: np.ndarray, window_s: float) -> np.ndar
 
 def pair(a_name: str, a: Contacts, b_name: str, b: Contacts, limits: dict) -> dict:
     """One direction's entry: `from` A `to` B, `coupled` (B's onsets coupled to A) of `onsets` (B's), `reverse` (A's
-    coupled to B), `medianLatencyMs` (null with none coupled), `ok` and `why`."""
+    coupled to B), `medianLatencyMs` (null with none coupled), `rule` (`count`, `share` or null: the rule it failed
+    by, count first), `ok` and `why`."""
     window = limits["windowMs"] / 1000
     lags = coupled_latencies(a, b.on, window)
     reverse = len(coupled_latencies(b, a.on, window))
     coupled = len(lags)
     entry = {"from": a_name, "to": b_name, "coupled": coupled, "onsets": len(b.on), "reverse": reverse,
              "medianLatencyMs": round(float(np.median(lags)) * 1000, 2) if coupled else None}
-    bridged = coupled >= limits["minCoupled"] and coupled >= limits["minRatio"] * (reverse + 1)
-    entry["ok"] = not bridged
-    entry["why"] = (f"{coupled} of {b_name}'s {len(b.on)} onsets started within {limits['windowMs']:g} ms of a "
-                    f"{a_name} contact (median {entry['medianLatencyMs']:g} ms after it), {reverse} the other way: a "
-                    f"contact on {a_name}'s spout registers on {b_name}'s; look for water or a wire bridging the "
-                    f"spouts") if bridged else ""
+    one_way = coupled >= limits["minRatio"] * (reverse + 1)
+    if one_way and coupled >= limits["minCoupled"]:
+        entry["rule"] = "count"
+    elif one_way and coupled >= limits["minShareCoupled"] and coupled >= limits["minShare"] * len(b.on):
+        entry["rule"] = "share"
+    else:
+        entry["rule"] = None
+    entry["ok"] = entry["rule"] is None
+    entry["why"] = "" if entry["ok"] else (
+        f"{coupled} of {b_name}'s {len(b.on)} onsets started within {limits['windowMs']:g} ms of a {a_name} contact "
+        f"(median {entry['medianLatencyMs']:g} ms after it), {reverse} the other way: a contact on {a_name}'s spout "
+        f"registers on {b_name}'s; look for water or a wire bridging the spouts")
     return entry
 
 

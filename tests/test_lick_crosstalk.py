@@ -35,7 +35,7 @@ EVERY = np.arange(100) * 0.15  # a lick each 150 ms, 40 ms long
 def test_a_bridge_fails_its_direction_only():
     pairs = lc.judge({L: licks(EVERY), R: licks(EVERY + 0.001, ms=30)}, LIMITS)
     left = direction(pairs, L)
-    assert (left["coupled"], left["onsets"], left["reverse"], left["ok"]) == (100, 100, 0, False)
+    assert (left["coupled"], left["onsets"], left["reverse"], left["rule"], left["ok"]) == (100, 100, 0, "count", False)
     assert left["medianLatencyMs"] == pytest.approx(1.0)
     assert "LicketySplit-Left's spout registers on LicketySplit-Right's" in left["why"]
     assert direction(pairs, R)["ok"] and direction(pairs, R)["coupled"] == 0
@@ -64,9 +64,19 @@ def test_an_onset_past_the_window_or_after_the_contact_is_not_coupled():
     assert len(lc.coupled_latencies(a, [-0.001], 0.020)) == 0  # before any contact
 
 
-@pytest.mark.parametrize("n, ok", [(LIMITS["minCoupled"] - 1, True), (LIMITS["minCoupled"], False)])
-def test_minCoupled_is_where_a_direction_fails(n, ok):
-    assert direction(lc.judge({L: licks(EVERY), R: licks(EVERY[:n] + 0.001)}, LIMITS), L)["ok"] is ok
+@pytest.mark.parametrize("n, rule", [(LIMITS["minCoupled"] - 1, None), (LIMITS["minCoupled"], "count")])
+def test_minCoupled_is_where_a_direction_fails_by_count(n, rule):
+    right = np.r_[EVERY[:n] + 0.001, EVERY + 0.08]  # with right licks of its own, so under minShare
+    entry = direction(lc.judge({L: licks(EVERY), R: licks(right)}, LIMITS), L)
+    assert (entry["rule"], entry["ok"]) == (rule, rule is None)
+
+
+@pytest.mark.parametrize("coupled, own, rule", [(4, 1, "share"), (3, 0, None), (4, 2, None), (13, 1, "share")])
+def test_a_detector_firing_almost_only_inside_the_other_s_contacts_fails_by_share(coupled, own, rule):
+    # minShareCoupled 4 and minShare 0.8: 4 of 5 and 13 of 14 fail (BLUE-OPTO-2's 18 and 22 Dec), 3 of 3 and 4 of 6 pass
+    right = np.r_[EVERY[:coupled] + 0.001, EVERY[50:50 + own] + 0.08]
+    entry = direction(lc.judge({L: licks(EVERY), R: licks(right)}, LIMITS), L)
+    assert (entry["rule"], entry["ok"]) == (rule, rule is None)
 
 
 def test_the_reverse_count_raises_the_bar():
@@ -119,7 +129,7 @@ def test_the_licks_command_writes_the_run_record(tmp_path):
     record = json.loads(out.read_text(encoding="utf-8"))
     assert (record["version"], record["experiment"], record["passed"]) == (1, BRIDGED.name, False)
     assert record["limits"] == LIMITS
-    assert [p["ok"] for p in record["pairs"]] == [False, True]
+    assert [(p["rule"], p["ok"]) for p in record["pairs"]] == [("count", False), (None, True)]
 
 
 def test_the_licks_command_needs_two_detectors(tmp_path, capsys):
