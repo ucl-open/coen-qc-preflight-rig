@@ -55,6 +55,21 @@ def test_a_mouse_touching_both_spouts_at_once_both_ways_passes():
     assert [(p["coupled"], p["reverse"], p["ok"]) for p in pairs] == [(50, 50, True), (50, 50, True)]
 
 
+def test_a_bridge_driving_both_detectors_on_the_same_tick_fails_by_ties():
+    # B's onset on A's tick is coupled neither way, so one_way never holds; the ties rule catches it
+    pairs = lc.judge({L: licks(EVERY), R: licks(EVERY, ms=30)}, LIMITS)
+    assert [(p["coupled"], p["reverse"], p["ties"], p["rule"], p["ok"]) for p in pairs] == [(0, 0, 100, "ties", False)] * 2
+    assert "100 of LicketySplit-Right's 100 onsets started on the same 32 us tick" in direction(pairs, L)["why"]
+
+
+@pytest.mark.parametrize("n, rule", [(LIMITS["minTies"] - 1, None), (LIMITS["minTies"], "ties")])
+def test_a_few_incidental_ties_pass_and_minTies_fails(n, rule):
+    # a mouse alternating spouts, n of its right onsets landing on a left onset's tick
+    right = np.r_[EVERY[:n], EVERY[n:] + 0.06]
+    pairs = lc.judge({L: licks(EVERY), R: licks(right)}, LIMITS)
+    assert [(p["coupled"], p["ties"], p["rule"]) for p in pairs] == [(0, n, rule)] * 2
+
+
 def test_an_onset_past_the_window_or_after_the_contact_is_not_coupled():
     a = licks([0.0], ms=40)
     assert len(lc.coupled_latencies(a, [0.030], 0.020)) == 0  # inside the contact, past 20 ms
@@ -62,6 +77,7 @@ def test_an_onset_past_the_window_or_after_the_contact_is_not_coupled():
     assert len(lc.coupled_latencies(short, [0.008], 0.020)) == 0  # inside the window, the contact over
     assert len(lc.coupled_latencies(lc.Contacts(short.on), [0.008], 0.020)) == 1  # onsets alone: the window decides
     assert len(lc.coupled_latencies(a, [-0.001], 0.020)) == 0  # before any contact
+    assert len(lc.coupled_latencies(a, [0.0], 0.020)) == 0  # on A's tick: a tie, not coupled
 
 
 @pytest.mark.parametrize("n, rule", [(LIMITS["minCoupled"] - 1, None), (LIMITS["minCoupled"], "count")])

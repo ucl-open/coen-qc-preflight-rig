@@ -6,15 +6,18 @@ stepperDriver: { minMessages: 1 }
 licketySplit: { minMessages: 1 }
 # lickCrosstalk: a contact on one spout registering on the other spout's detector (a water or electrical bridge), judged
 # over a run's lick files by coen_qc_preflight_rig.lick_crosstalk (`licks`), never by the check. Per direction A to B:
-# B's onsets starting 0 to windowMs after A's onset (and inside A's contact, where its offsets are known) are coupled;
-# one way at minRatio times the reverse count + 1, the direction fails by rule count (minCoupled or more) or rule share
-# (minShareCoupled or more and minShare of B's onsets). From 483 runs on the four domes, 20 Nov to 23 Dec 2026 (summary
+# B's onsets starting after A's onset, by at most windowMs (and inside A's contact, where its offsets are known), are
+# coupled; one way at minRatio times the reverse count + 1, the direction fails by rule count (minCoupled or more) or
+# rule share (minShareCoupled or more and minShare of B's onsets). Onsets of both on the same 32 us tick are ties, coupled
+# neither way (a bridge driving both at once has no direction); minTies or more fail both directions by rule ties. From 483 runs on the four domes, 20 Nov to 23 Dec 2026 (summary
 # onsets): no run off BLUE-OPTO-2's fault went past 13 coupled one way (that run was on BLUE-OPTO-2, 14 Dec, 0.7% of its
 # onsets), and the most coupled, 31, came with 19 the other way (GREEN-DOME-1, a mouse licking both spouts); clean runs
 # at a share of 50% or more had 1 or 2 coupled (1 of 1, 2 of 3). BLUE-OPTO-2 from 16 Dec: 12 runs by count (63 to 2979,
 # the reverse 0 to 55), 2 more by share (4 of 5, 13 of 14). 20 ms takes in the weak coupling's 5 to 15 ms latency; a
-# mouse's tongue reaches the other spout later.
-lickCrosstalk: { windowMs: 20, minCoupled: 20, minRatio: 4, minShareCoupled: 4, minShare: 0.8 }
+# mouse's tongue reaches the other spout later. minTies 4: of the 483 runs, one had a tie (GREEN-DOME-1, 23 Nov, 1) and
+# BLUE-OPTO-2's raw files from 16 Dec none; by chance (onsets left x right x 32 us / the run's length) the busiest run
+# expects 0.37, so 4 or more by chance in any of the 483 is under 1 in 1000.
+lickCrosstalk: { windowMs: 20, minCoupled: 20, minRatio: 4, minShareCoupled: 4, minShare: 0.8, minTies: 4 }
 # camera: frames per second over the frequency of the trigger whose wiring line (CameraTrigger) names the camera; a
 # PylonCamera no line names runs free, held to freeRunningRateFraction of its pfsPath's AcquisitionFrameRate.
 camera: { minRateFraction: 0.98, freeRunningRateFraction: 0.90 }

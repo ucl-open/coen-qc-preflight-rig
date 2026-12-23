@@ -6,13 +6,16 @@ the Harp clock. A bridge between the two spouts' sense lines (water, or a wire) 
 detector high too: B's onsets then start inside A's contacts, a fraction of a millisecond to some 15 ms after A's
 onset, and only one way (BLUE-OPTO-2 from 16 Dec 2026: right onsets inside left contacts, never the reverse, on
 unchanged code and registers). A mouse licking both spouts in quick succession does neither: its tongue reaches the
-second spout tens of milliseconds later at the soonest, and what few onsets fall close come both ways.
+second spout tens of milliseconds later at the soonest, and what few onsets fall close come both ways. A bridge can
+also drive both detectors within one 32 us Harp tick: the two onsets then share a timestamp, which has no direction.
 
-So for each ordered pair (A, B), B's onsets `coupled` to A are those starting 0 to `windowMs` after A's last onset and,
-where A's offsets are known, while A is still in contact; `reverse` counts the same the other way. A pair is one way when
-`coupled` is at least `minRatio` times `reverse` + 1, and fails, one way, by its `rule`: `count`, `coupled` at least
-`minCoupled`; or `share`, `coupled` at least `minShareCoupled` and `minShare` of B's onsets (a detector that barely
-fires but almost only inside the other's contacts, as a single-spout mouse's right one) (config/thresholds.yml `lickCrosstalk`,
+So for each ordered pair (A, B), B's onsets `coupled` to A are those starting after A's last onset, by at most
+`windowMs`, and, where A's offsets are known, while A is still in contact; `reverse` counts the same the other way.
+Onsets of both on the same tick are `ties`, in neither. A pair is one way when `coupled` is at least `minRatio` times
+`reverse` + 1, and fails, one way, by its `rule`: `count`, `coupled` at least `minCoupled`; or `share`, `coupled` at
+least `minShareCoupled` and `minShare` of B's onsets (a detector that barely fires but almost only inside the other's
+contacts, as a single-spout mouse's right one); and either way by rule `ties`, `ties` at least `minTies` (no mouse
+touches both spouts within 32 us again and again) (config/thresholds.yml `lickCrosstalk`,
 chosen from 483 runs on the four domes, 20 Nov to 23 Dec 2026, as its comment says). Onsets alone (an experiment
 summary's licks) are judged by the window alone.
 """
@@ -74,42 +77,58 @@ def read_contacts(paths: list[Path]) -> Contacts:
 
 
 def coupled_latencies(a: Contacts, b_on: np.ndarray, window_s: float) -> np.ndarray:
-    """Seconds from A's onset to each of B's onsets that start 0 to window_s after A's last onset at or before it and,
-    where A's offsets are known, before that contact ends."""
+    """Seconds from A's onset to each of B's onsets that start after A's last onset at or before it, by at most
+    window_s, and, where A's offsets are known, before that contact ends. An onset on the same tick as A's is a tie
+    (ties), never coupled."""
     b_on = np.asarray(b_on, dtype=float)
     if not len(a.on) or not len(b_on):
         return np.array([])
     i = np.searchsorted(a.on, b_on, side="right") - 1
     seen = i >= 0
     lag = b_on[seen] - a.on[i[seen]]
-    keep = lag <= window_s
+    keep = (lag > 0) & (lag <= window_s)
     if a.off is not None:
         keep &= b_on[seen] < a.off[i[seen]]
     return lag[keep]
 
 
+def ties(a_on: np.ndarray, b_on: np.ndarray) -> int:
+    """Onsets of A and B on the same tick: a bridge driving both at once, in no direction."""
+    return len(np.intersect1d(a_on, b_on))
+
+
 def pair(a_name: str, a: Contacts, b_name: str, b: Contacts, limits: dict) -> dict:
     """One direction's entry: `from` A `to` B, `coupled` (B's onsets coupled to A) of `onsets` (B's), `reverse` (A's
-    coupled to B), `medianLatencyMs` (null with none coupled), `rule` (`count`, `share` or null: the rule it failed
-    by, count first), `ok` and `why`."""
+    coupled to B), `ties` (onsets of both on the same tick), `medianLatencyMs` (null with none coupled), `rule`
+    (`count`, `share`, `ties` or null: the rule it failed by, in that order), `ok` and `why`."""
     window = limits["windowMs"] / 1000
     lags = coupled_latencies(a, b.on, window)
     reverse = len(coupled_latencies(b, a.on, window))
     coupled = len(lags)
-    entry = {"from": a_name, "to": b_name, "coupled": coupled, "onsets": len(b.on), "reverse": reverse,
+    tied = ties(a.on, b.on)
+    entry = {"from": a_name, "to": b_name, "coupled": coupled, "onsets": len(b.on), "reverse": reverse, "ties": tied,
              "medianLatencyMs": round(float(np.median(lags)) * 1000, 2) if coupled else None}
     one_way = coupled >= limits["minRatio"] * (reverse + 1)
     if one_way and coupled >= limits["minCoupled"]:
         entry["rule"] = "count"
     elif one_way and coupled >= limits["minShareCoupled"] and coupled >= limits["minShare"] * len(b.on):
         entry["rule"] = "share"
+    elif tied >= limits["minTies"]:
+        entry["rule"] = "ties"
     else:
         entry["rule"] = None
     entry["ok"] = entry["rule"] is None
-    entry["why"] = "" if entry["ok"] else (
-        f"{coupled} of {b_name}'s {len(b.on)} onsets started within {limits['windowMs']:g} ms of a {a_name} contact "
-        f"(median {entry['medianLatencyMs']:g} ms after it), {reverse} the other way: a contact on {a_name}'s spout "
-        f"registers on {b_name}'s; look for water or a wire bridging the spouts")
+    if entry["ok"]:
+        entry["why"] = ""
+    elif entry["rule"] == "ties":
+        entry["why"] = (
+            f"{tied} of {b_name}'s {len(b.on)} onsets started on the same 32 us tick as a {a_name} onset: one contact "
+            f"registers on both detectors; look for water or a wire bridging the spouts")
+    else:
+        entry["why"] = (
+            f"{coupled} of {b_name}'s {len(b.on)} onsets started within {limits['windowMs']:g} ms of a {a_name} contact "
+            f"(median {entry['medianLatencyMs']:g} ms after it), {reverse} the other way: a contact on {a_name}'s spout "
+            f"registers on {b_name}'s; look for water or a wire bridging the spouts")
     return entry
 
 
