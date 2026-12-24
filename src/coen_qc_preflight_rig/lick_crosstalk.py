@@ -76,19 +76,26 @@ def read_contacts(paths: list[Path]) -> Contacts:
     return contacts(events)
 
 
-def coupled_latencies(a: Contacts, b_on: np.ndarray, window_s: float) -> np.ndarray:
-    """Seconds from A's onset to each of B's onsets that start after A's last onset at or before it, by at most
-    window_s, and, where A's offsets are known, before that contact ends. An onset on the same tick as A's is a tie
-    (ties), never coupled."""
+def coupled_mask(a: Contacts, b_on: np.ndarray, window_s: float) -> tuple[np.ndarray, np.ndarray]:
+    """Which of B's onsets are coupled to A, a mask over b_on: those starting after A's last onset at or before them, by
+    at most window_s, and, where A's offsets are known, before that contact ends; and each onset's seconds from A's
+    onset (NaN before A's first). An onset on the same tick as A's is a tie (ties), never coupled."""
     b_on = np.asarray(b_on, dtype=float)
+    lag = np.full(len(b_on), np.nan)
     if not len(a.on) or not len(b_on):
-        return np.array([])
+        return np.zeros(len(b_on), dtype=bool), lag
     i = np.searchsorted(a.on, b_on, side="right") - 1
     seen = i >= 0
-    lag = b_on[seen] - a.on[i[seen]]
-    keep = (lag > 0) & (lag <= window_s)
+    lag[seen] = b_on[seen] - a.on[i[seen]]
+    keep = seen & (lag > 0) & (lag <= window_s)
     if a.off is not None:
-        keep &= b_on[seen] < a.off[i[seen]]
+        keep[seen] &= b_on[seen] < a.off[i[seen]]
+    return keep, lag
+
+
+def coupled_latencies(a: Contacts, b_on: np.ndarray, window_s: float) -> np.ndarray:
+    """Seconds from A's onset to each of B's onsets coupled to A (coupled_mask)."""
+    keep, lag = coupled_mask(a, b_on, window_s)
     return lag[keep]
 
 

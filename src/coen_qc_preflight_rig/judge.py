@@ -7,7 +7,9 @@ lib writes `raw.csv`, one row per measurement, `device,measure,value,detail`: a 
 projector `frames` and `seconds`. No person is asked anything (Pip, 13 Dec 2026). A speaker array has no rows: the
 microphone's recording of its bursts (`SpeakerArray.wav`) is its report, judged by `speakers`; nor has an LED arena:
 the overhead camera's view of each tile lit in turn (`<device>.csv`, LedArena-Main.csv) is its report, judged by
-`led_arena`. Every device rig.yml
+`led_arena`. A lick detector that counts well is also held to the spouts' touches (`spout_touch`, the check's
+LickTouches.csv): the person at the rig touches each spout, and a touch on one must not register on the other (a water
+bridge), the one thing the check asks of a person. Every device rig.yml
 declares must report, and nothing else may: a missing or extra device fails the check, so a workflow that starts the
 wrong branches never passes. A projector is also held to its timing (`projector_timing`: the sync square read back
 through the photodiode, `ProjectorTiming.csv`, and the display mode, `Display.json`), each layer its own line in its
@@ -26,7 +28,7 @@ from pathlib import Path
 
 import yaml
 
-from coen_qc_preflight_rig import led_arena, microphone, projector_timing, speakers
+from coen_qc_preflight_rig import led_arena, microphone, projector_timing, speakers, spout_touch
 from coen_qc_preflight_rig.plan import Planned, plan
 from coen_qc_preflight_rig.rig import load
 from coen_rigs.components.video import PylonCamera
@@ -260,6 +262,8 @@ def judge(rig_yml: Path, check: Path, thresholds: Path, rig_name: str, commit: s
             raise FullCheckNeeded(f"rig.yml has no {', '.join(unknown)}")
         judged = [d for d in planned if d.name in only]
     devices = []
+    touches = spout_touch.read(check)  # the spouts' touches, None where the check wrote none
+    spouts = [d.name for d in planned if d.kind == "licketySplit"]
     for device in judged:
         found = {}
         if device.kind == "speakerArray":  # heard by the microphone, its bursts' recording its report
@@ -268,6 +272,9 @@ def judge(rig_yml: Path, check: Path, thresholds: Path, rig_name: str, commit: s
             why, found = led_arena.verdict(device, limits.get(device.kind) or {}, check, rows.get(device.name))
         else:
             why = device_verdict(device, rows.get(device.name), limits.get(device.kind) or {}, rig, check, Path(rig_yml).parent)
+            if device.kind == "licketySplit" and not why:  # counted, then touched with no bridge (spout_touch)
+                why, found = spout_touch.verdict(device.name, spouts, touches, limits["lickCrosstalk"]["windowMs"],
+                                                 limits["spoutTouch"])
         devices.append({"device": device.name, "ok": not why, "why": why, **found})
     for extra in sorted(set(rows) - {d.name for d in planned}):
         devices.append({"device": extra, "ok": False, "why": "checked, but rig.yml does not declare it"})
