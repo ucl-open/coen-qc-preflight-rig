@@ -59,7 +59,20 @@ def test_a_bridge_driving_both_detectors_on_the_same_tick_fails_by_ties():
     # B's onset on A's tick is coupled neither way, so one_way never holds; the ties rule catches it
     pairs = lc.judge({L: licks(EVERY), R: licks(EVERY, ms=30)}, LIMITS)
     assert [(p["coupled"], p["reverse"], p["ties"], p["rule"], p["ok"]) for p in pairs] == [(0, 0, 100, "ties", False)] * 2
-    assert "100 of LicketySplit-Right's 100 onsets started on the same 32 us tick" in direction(pairs, L)["why"]
+    assert "100 of LicketySplit-Right's 100 onsets started within 64 us of a LicketySplit-Left onset" in direction(pairs, L)["why"]
+
+
+def test_a_bridge_driving_both_detectors_a_tick_apart_in_either_order_fails_by_ties():
+    # two boards stamp one instant a tick apart, either first: counted on the tick alone this passed (163 and 137 coupled)
+    jitter = np.random.default_rng(0).choice([-lc.TICK_S, lc.TICK_S], 300)
+    t = np.arange(300) * 0.15
+    pairs = lc.judge({L: licks(t), R: licks(t + jitter, ms=30)}, LIMITS)
+    assert [(p["coupled"], p["reverse"], p["ties"], p["rule"]) for p in pairs] == [(0, 0, 300, "ties")] * 2
+
+
+def test_ties_reach_TIE_TICKS_and_no_further():
+    a = np.array([1.0])
+    assert [lc.ties(a, a + k * lc.TICK_S) for k in (-3, -2, 0, 2, 3)] == [0, 1, 1, 1, 0]
 
 
 @pytest.mark.parametrize("n, rule", [(LIMITS["minTies"] - 1, None), (LIMITS["minTies"], "ties")])
@@ -77,7 +90,8 @@ def test_an_onset_past_the_window_or_after_the_contact_is_not_coupled():
     assert len(lc.coupled_latencies(short, [0.008], 0.020)) == 0  # inside the window, the contact over
     assert len(lc.coupled_latencies(lc.Contacts(short.on), [0.008], 0.020)) == 1  # onsets alone: the window decides
     assert len(lc.coupled_latencies(a, [-0.001], 0.020)) == 0  # before any contact
-    assert len(lc.coupled_latencies(a, [0.0], 0.020)) == 0  # on A's tick: a tie, not coupled
+    assert len(lc.coupled_latencies(a, [0.0, 2 * lc.TICK_S], 0.020)) == 0  # on A's tick or 2 after: a tie, not coupled
+    assert len(lc.coupled_latencies(a, [3 * lc.TICK_S], 0.020)) == 1
 
 
 @pytest.mark.parametrize("n, rule", [(LIMITS["minCoupled"] - 1, None), (LIMITS["minCoupled"], "count")])
@@ -103,7 +117,7 @@ def test_the_reverse_count_raises_the_bar():
 
 
 def message(seconds: float, value: int, address: int = 32) -> bytes:
-    body = bytes([3, 11, address, 255, 0x10]) + int(seconds).to_bytes(4, "little") + \
+    body = bytes([3, 11, address, 255, 0x11]) + int(seconds).to_bytes(4, "little") + \
         round((seconds % 1) / 32e-6).to_bytes(2, "little") + bytes([value])
     return body + bytes([sum(body) & 0xFF])
 
@@ -113,6 +127,17 @@ def test_harp_events_reads_its_register_and_drops_a_cut_off_message():
     events = lc.harp_events(data)
     assert [v for _, v in events] == [1, 0]
     assert events[0][0] == pytest.approx(10.5, abs=32e-6)
+
+
+def test_harp_events_skips_a_message_with_a_bad_length_byte_and_reads_on():
+    good = [message(10.0 + k / 10, k % 2) for k in range(6)]
+    bad = bytearray(good[2])
+    bad[1] = 200  # read by its length, this one swallowed the rest of the file
+    events = lc.harp_events(b"".join(good[:2]) + bytes(bad) + b"".join(good[3:]) + bytes(26))
+    assert [round(t, 3) for t, _ in events] == [10.0, 10.1, 10.3, 10.4, 10.5]
+    flipped = bytearray(good[2])
+    flipped[11] ^= 1  # the byte changed, so the checksum fails
+    assert len(lc.harp_events(b"".join(good[:2]) + bytes(flipped) + b"".join(good[3:]))) == 5
 
 
 def test_contacts_end_at_infinity_when_still_on_and_ignore_a_first_low():
@@ -127,6 +152,7 @@ def test_a_real_bridged_run_fails_left_to_right_only():
     left, right = direction(pairs, L), direction(pairs, R)
     assert not left["ok"] and left["coupled"] >= 0.9 * left["onsets"] and left["medianLatencyMs"] < 2
     assert right["ok"] and right["coupled"] <= 2
+    assert left["ties"] == 0  # its closest onsets 288 us apart, past TIE_TICKS
 
 
 def test_a_real_mouse_licking_both_spouts_passes():

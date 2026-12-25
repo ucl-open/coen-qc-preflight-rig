@@ -7,15 +7,16 @@ detector high too: B's onsets then start inside A's contacts, a fraction of a mi
 onset, and only one way (BLUE-OPTO-2 from 16 Dec 2026: right onsets inside left contacts, never the reverse, on
 unchanged code and registers). A mouse licking both spouts in quick succession does neither: its tongue reaches the
 second spout tens of milliseconds later at the soonest, and what few onsets fall close come both ways. A bridge can
-also drive both detectors within one 32 us Harp tick: the two onsets then share a timestamp, which has no direction.
+also drive both detectors at once: the two boards stamp the onsets within a tick or two of 32 us, in either order, so
+they have no direction.
 
 So for each ordered pair (A, B), B's onsets `coupled` to A are those starting after A's last onset, by at most
 `windowMs`, and, where A's offsets are known, while A is still in contact; `reverse` counts the same the other way.
-Onsets of both on the same tick are `ties`, in neither. A pair is one way when `coupled` is at least `minRatio` times
+Onsets of both at most TIE_TICKS (2, 64 us) apart are `ties`, in neither. A pair is one way when `coupled` is at least `minRatio` times
 `reverse` + 1, and fails, one way, by its `rule`: `count`, `coupled` at least `minCoupled`; or `share`, `coupled` at
 least `minShareCoupled` and `minShare` of B's onsets (a detector that barely fires but almost only inside the other's
 contacts, as a single-spout mouse's right one); and either way by rule `ties`, `ties` at least `minTies` (no mouse
-touches both spouts within 32 us again and again) (config/thresholds.yml `lickCrosstalk`,
+touches both spouts within 64 us again and again) (config/thresholds.yml `lickCrosstalk`,
 chosen from 483 runs on the four domes, 20 Nov to 23 Dec 2026, as its comment says). Onsets alone (an experiment
 summary's licks) are judged by the window alone.
 """
@@ -26,7 +27,13 @@ from pathlib import Path
 import numpy as np
 
 REGISTER = 32  # LickState
-EVENT, TIMESTAMPED = 3, 0x10
+EVENT, U8_TIMESTAMPED, WIDTH = 3, 0x11, 13
+TICK_S = 32e-6  # the Harp clock's tick
+# Onsets of both detectors at most TIE_TICKS apart are a tie: two boards stamp one instant up to a tick or so apart, in
+# either order. Compared at half a tick over, so float tick times land on the right side; 3 ticks (96 us) is a real
+# two-spout mouse's (GREEN-DOME-1, 23 Nov 2026, tests/fixtures).
+TIE_TICKS = 2
+TIE_S = (TIE_TICKS + 0.5) * TICK_S
 
 
 @dataclass(frozen=True)
@@ -39,19 +46,25 @@ class Contacts:
 
 
 def harp_events(data: bytes, address: int = REGISTER) -> list[tuple[float, int]]:
-    """(seconds, first payload byte) of each whole timestamped event for `address` in a Harp dump: byte 0 the message
-    type (3 an event), 1 the length of the rest, 2 the address, 4 the payload type (0x10 timestamped), then u32 seconds
-    and u16 ticks of 32 us, the payload and a checksum. Other messages are skipped by their length, a cut-off last one
-    dropped."""
+    """(seconds, detectors' byte) of each whole LickState message to `address` in a Harp dump. A message is WIDTH bytes:
+    type (3, event), the length of the rest (11), address, port, payload type (0x11, timestamped U8), u32 seconds and
+    u16 ticks of 32 us, the byte, and a checksum (the low byte of the sum of the rest). One with another header or failing
+    its checksum is skipped and reading goes on from the next whole message, as app-rig-control's licks.harp_events
+    reads, so one bad byte costs one message, not the rest of the file; a crash's trailing zeros and a cut-off last
+    message are dropped."""
+    start = bytes([EVENT, WIDTH - 2, address])
     out, i = [], 0
-    while i + 2 <= len(data):
-        end = i + 2 + data[i + 1]
-        if end > len(data):
+    while i + WIDTH <= len(data):
+        m = data[i:i + WIDTH]
+        if m[:3] == start and m[4] == U8_TIMESTAMPED and sum(m[:-1]) & 0xFF == m[-1]:
+            out.append((int.from_bytes(m[5:9], "little") + int.from_bytes(m[9:11], "little") * TICK_S, m[11]))
+            i += WIDTH
+        elif not any(data[i:]):
             break
-        if data[i] == EVENT and data[i + 1] >= 10 and data[i + 2] == address and data[i + 4] & TIMESTAMPED:
-            seconds = int.from_bytes(data[i + 5:i + 9], "little") + int.from_bytes(data[i + 9:i + 11], "little") * 32e-6
-            out.append((seconds, data[i + 11]))
-        i = end
+        else:
+            i = data.find(start, i + 1)
+            if i == -1:
+                break
     return out
 
 
@@ -76,30 +89,40 @@ def read_contacts(paths: list[Path]) -> Contacts:
     return contacts(events)
 
 
+def tied(a_on: np.ndarray, b_on: np.ndarray) -> np.ndarray:
+    """Which of B's onsets are within TIE_TICKS of one of A's: a bridge driving both at once, in no direction."""
+    b_on = np.asarray(b_on, dtype=float)
+    if not len(a_on) or not len(b_on):
+        return np.zeros(len(b_on), dtype=bool)
+    i = np.searchsorted(a_on, b_on)
+    before = np.abs(b_on - a_on[np.clip(i - 1, 0, len(a_on) - 1)])
+    after = np.abs(a_on[np.clip(i, 0, len(a_on) - 1)] - b_on)
+    return np.minimum(before, after) <= TIE_S
+
+
 def coupled_latencies(a: Contacts, b_on: np.ndarray, window_s: float) -> np.ndarray:
     """Seconds from A's onset to each of B's onsets that start after A's last onset at or before it, by at most
-    window_s, and, where A's offsets are known, before that contact ends. An onset on the same tick as A's is a tie
-    (ties), never coupled."""
+    window_s, and, where A's offsets are known, before that contact ends. An onset tied to one of A's is never coupled."""
     b_on = np.asarray(b_on, dtype=float)
     if not len(a.on) or not len(b_on):
         return np.array([])
     i = np.searchsorted(a.on, b_on, side="right") - 1
     seen = i >= 0
     lag = b_on[seen] - a.on[i[seen]]
-    keep = (lag > 0) & (lag <= window_s)
+    keep = (lag <= window_s) & ~tied(a.on, b_on)[seen]
     if a.off is not None:
         keep &= b_on[seen] < a.off[i[seen]]
     return lag[keep]
 
 
 def ties(a_on: np.ndarray, b_on: np.ndarray) -> int:
-    """Onsets of A and B on the same tick: a bridge driving both at once, in no direction."""
-    return len(np.intersect1d(a_on, b_on))
+    """Ties between A's and B's onsets: the fewer of A's tied to B's and B's tied to A's, the same either way round."""
+    return int(min(tied(a_on, b_on).sum(), tied(b_on, a_on).sum()))
 
 
 def pair(a_name: str, a: Contacts, b_name: str, b: Contacts, limits: dict) -> dict:
     """One direction's entry: `from` A `to` B, `coupled` (B's onsets coupled to A) of `onsets` (B's), `reverse` (A's
-    coupled to B), `ties` (onsets of both on the same tick), `medianLatencyMs` (null with none coupled), `rule`
+    coupled to B), `ties` (onsets of both at most TIE_TICKS apart), `medianLatencyMs` (null with none coupled), `rule`
     (`count`, `share`, `ties` or null: the rule it failed by, in that order), `ok` and `why`."""
     window = limits["windowMs"] / 1000
     lags = coupled_latencies(a, b.on, window)
@@ -122,7 +145,7 @@ def pair(a_name: str, a: Contacts, b_name: str, b: Contacts, limits: dict) -> di
         entry["why"] = ""
     elif entry["rule"] == "ties":
         entry["why"] = (
-            f"{tied} of {b_name}'s {len(b.on)} onsets started on the same 32 us tick as a {a_name} onset: one contact "
+            f"{tied} of {b_name}'s {len(b.on)} onsets started within {TIE_TICKS * TICK_S * 1e6:g} us of a {a_name} onset: one contact "
             f"registers on both detectors; look for water or a wire bridging the spouts")
     else:
         entry["why"] = (
