@@ -14,7 +14,7 @@ licketySplit: { minMessages: 1 }
 # directions fail by rule ties at minTies or more ties that are also at least minTieRatio times near: a bridge's onsets sit
 # at 0 to 2 ticks, a mouse touching both spouts almost at once spreads its onsets over several. From 483 runs on the four domes, 20 Nov to 23 Dec 2026 (summary
 # onsets): no run off BLUE-OPTO-2's fault went past 13 coupled one way (that run was on BLUE-OPTO-2, 14 Dec, 0.7% of its
-# onsets), and the most coupled, 31, came with 19 the other way (GREEN-DOME-1, a mouse licking both spouts); clean runs
+# onsets), and the most coupled, 30, came with 18 the other way (GREEN-DOME-1, a mouse licking both spouts); clean runs
 # at a share of 50% or more had 1 or 2 coupled (1 of 1, 2 of 3). BLUE-OPTO-2 from 16 Dec: 12 runs by count (63 to 2979,
 # the reverse 0 to 55), 2 more by share (4 of 5, 13 of 14). 20 ms takes in the weak coupling's 5 to 15 ms latency; a
 # mouse's tongue reaches the other spout later. minTies 8: of the 483 runs, one had onsets on the same tick (GREEN-DOME-1,
@@ -32,8 +32,9 @@ licketySplit: { minMessages: 1 }
 # 2 ticks between boards that is also symmetric (at +/-5 ticks, 0.8 ties per near, as a mouse's: 0 to 1 of 10 failed);
 # a mouse whose near-simultaneous touches sit close together can fail as a bridge, the counts being small (about 8 to
 # 25) and the ratio noisy (in simulation: sd about 111 us, the fixture's spread, on 0.5% of licks failed 3 of 40 runs;
-# sd 90 us 14 of 40; all within +/-100 us 10 of 10); and a weak one-way bridge hidden
-# by a busy two-spout mouse's chance onsets the other way (about 30 against 40 passed, in the audit's simulation).
+# sd 90 us 14 of 40; all within +/-100 us 10 of 10); and a one-way bridge, whatever its latency,
+# whose bridged contacts are under about 4 times a busy two-spout mouse's chance onsets the other way (about 30
+# against 40 passed; a strong one on 150 of 3000 left contacts was flagged in 19 of 40 runs, in the audits' simulations).
 lickCrosstalk: { windowMs: 20, minCoupled: 20, minRatio: 4, minShareCoupled: 4, minShare: 0.8, minTies: 8, minTieRatio: 2 }
 # camera: frames per second over the frequency of the trigger whose wiring line (CameraTrigger) names the camera; a
 # PylonCamera no line names runs free, held to freeRunningRateFraction of its pfsPath's AcquisitionFrameRate.
