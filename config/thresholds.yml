@@ -25,7 +25,7 @@ licketySplit: { minMessages: 1 }
 # 3, 4 and 5 ticks, far above chance, so ties alone against minTies could fail a busy two-spout mouse (stand-in audit,
 # 25 Dec: 2% of licks doubled within +/-200 us gave 19 to 31 ties). minTieRatio 2, set from simulation (the auditor's
 # lick generator, 10 runs each) and the two fixtures, not from the survey: the fixture's mouse has 1 tie to 5 near (0.2);
-# simulated mice with 2 to 10% of licks doubled within +/-200 to +/-1000 us had 0.2 to 0.8 ties per near and all passed;
+# simulated mice with 2 to 10% of licks doubled within +/-200 to +/-1000 us had 0.2 to 1.1 ties per near and all passed;
 # bridges with 0 to 2 ticks between boards had near only by chance and failed from 10 bridged contacts in a busy run up;
 # 3 ticks gives about 2.3 ties per near and mostly fails. The recount of ties and near at 2 ticks over the 483 runs and
 # BLUE-OPTO-2's raw files is still owed (`near` is in the record for it). What it cannot catch: a bridge with more than
