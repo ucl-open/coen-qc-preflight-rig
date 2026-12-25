@@ -32,9 +32,12 @@ licketySplit: { minMessages: 1 }
 # 2 ticks between boards that is also symmetric (at +/-5 ticks, 0.8 ties per near, as a mouse's: 0 to 1 of 10 failed);
 # a mouse whose near-simultaneous touches sit close together can fail as a bridge, the counts being small (about 8 to
 # 25) and the ratio noisy (in simulation: sd about 111 us, the fixture's spread, on 0.5% of licks failed 3 of 40 runs;
-# sd 90 us 14 of 40; all within +/-100 us 10 of 10); and a one-way bridge, whatever its latency,
-# whose bridged contacts are under about 4 times a busy two-spout mouse's chance onsets the other way (about 30
-# against 40 passed; a strong one on 150 of 3000 left contacts was flagged in 19 of 40 runs, in the audits' simulations).
+# sd 90 us 14 of 40; these vary by run of the simulation, a second audit got 6 of 40 and 12 of 40; all within +/-100 us
+# 10 of 10); a mouse that habitually touches the left spout then the right inside one contact, 5 to 18 ms apart, fails
+# as a bridge by count once it does so on about 2% of its licks (40 of 40 simulated runs; on 1%, 0 of 40), and the 483
+# runs had no clean run like that (none past 13 coupled one way); and a one-way bridge, whatever its latency, whose
+# bridged contacts are under about 4 times a busy two-spout mouse's chance onsets the other way (about 30 against 40
+# passed; a strong one on 150 of 3000 left contacts was flagged in 19 of 40 runs, in a second audit's 24 of 40).
 lickCrosstalk: { windowMs: 20, minCoupled: 20, minRatio: 4, minShareCoupled: 4, minShare: 0.8, minTies: 8, minTieRatio: 2 }
 # camera: frames per second over the frequency of the trigger whose wiring line (CameraTrigger) names the camera; a
 # PylonCamera no line names runs free, held to freeRunningRateFraction of its pfsPath's AcquisitionFrameRate.

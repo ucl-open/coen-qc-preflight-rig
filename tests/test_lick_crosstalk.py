@@ -190,6 +190,22 @@ def test_contacts_end_at_infinity_when_still_on_and_ignore_a_first_low():
     assert list(c.on) == [2.0, 3.0] and list(c.off) == [2.04, np.inf]
 
 
+def test_contacts_ignore_an_event_repeating_the_state():
+    c = lc.contacts([(2.0, 1), (2.01, 1), (2.04, 0), (2.05, 0), (3.0, 1)])
+    assert list(c.on) == [2.0, 3.0] and list(c.off) == [2.04, np.inf]
+
+
+@pytest.mark.parametrize("times, kept", [
+    ([1, 2, 1e9, 3, 4], [1, 2, 3, 4]),  # stamped hours ahead: dropping all after the jump would lose 3 and 4
+    ([1, 2, 0.5, 3, 4], [1, 2, 3, 4]),  # back in time
+    ([1e9, 1, 2, 3], [1, 2, 3]),
+    ([1, 2, 2, 3], [1, 2, 2, 3]),  # the same tick twice is in order
+    ([], []),
+])
+def test_in_time_order_drops_a_stray_event_wherever_its_time(times, kept):
+    assert [t for t, _ in lc.in_time_order([(t, 1) for t in times])] == kept
+
+
 def test_a_real_bridged_run_fails_left_to_right_only():
     detectors = lc.experiment_detectors(BRIDGED)
     assert sorted(detectors) == [L, R] and len(detectors[L].on) == 150
@@ -211,12 +227,64 @@ def test_a_real_mouse_licking_both_spouts_passes():
     assert [(p["ties"], p["near"]) for p in pairs] == [(1, 5)] * 2  # at 2, 3, 3, 3, 4 and 5 ticks
 
 
+def raw_run(folder: Path, messages: dict[str, list[bytes]]) -> Path:
+    for name, parts in messages.items():
+        (folder / name).mkdir(parents=True)
+        (folder / name / f"{name}_32_2026-12-23T10-40-39+00-00.bin").write_bytes(b"".join(parts))
+    return folder
+
+
+def run_messages(folder: Path) -> dict[str, list[bytes]]:
+    """Each detector's register-32 messages, whole, of a run folder of one file each."""
+    out = {}
+    for name in (L, R):
+        data = next((folder / name).glob("*.bin")).read_bytes()
+        out[name] = [data[i:i + lc.WIDTH] for i in range(0, len(data), lc.WIDTH)]
+    return out
+
+
+def two_spouts_messages() -> dict[str, list[bytes]]:
+    """GREEN-DOME-1's onsets as raw files: each contact 30 ms, or to 1 ms before the next onset."""
+    with open(TWO_SPOUTS, newline="", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    out = {}
+    for name in (L, R):
+        on = np.sort([float(r["harpTime"]) for r in rows if r["device"] == name])
+        off = np.minimum(on + 0.03, np.r_[on[1:] - 0.001, np.inf])
+        out[name] = [m for a, b in zip(on, off) for m in (message(a, 1), message(b, 0))]
+    return out
+
+
+def verdicts(detectors):
+    return [(p["coupled"], p["reverse"], p["ties"], p["near"], p["rule"]) for p in lc.judge(detectors, LIMITS)]
+
+
+# A garbled message that passed its checksum after a resync, with a garbage time: unsorted, one stray onset mid-file
+# cut the bridged run's coupled count from 146 to 71 (fourth stand-in audit, 25 Dec 2026).
+@pytest.mark.parametrize("run", ["bridged", "two spouts"])
+@pytest.mark.parametrize("name", [L, R])
+@pytest.mark.parametrize("at", [0.1, 0.5, 0.9])
+@pytest.mark.parametrize("seconds, value", [(3.9e9, 1), (3.9e9, 0), (1.0, 1), (1.0, 0)])
+def test_a_stray_message_out_of_time_order_changes_no_count(tmp_path, run, name, at, seconds, value):
+    messages = run_messages(BRIDGED) if run == "bridged" else two_spouts_messages()
+    clean = lc.experiment_detectors(raw_run(tmp_path / "clean", messages))
+    k = int(at * len(messages[name]))
+    messages[name] = messages[name][:k] + [message(seconds, value)] + messages[name][k:]
+    damaged = lc.experiment_detectors(raw_run(tmp_path / "damaged", messages))
+    assert verdicts(damaged) == verdicts(clean)
+    assert (damaged[name].dropped, clean[name].dropped) == (1, 0)
+    if run == "bridged":
+        assert verdicts(clean)[0][0] == 146 and verdicts(clean)[0][4] == "count"
+    else:
+        assert all(rule is None for *_, rule in verdicts(clean))
+
+
 def test_the_licks_command_writes_the_run_record(tmp_path):
     out = tmp_path / "licks.json"
     assert cli.main(["licks", str(BRIDGED), str(out)]) == 1
     record = json.loads(out.read_text(encoding="utf-8"))
     assert (record["version"], record["experiment"], record["passed"]) == (1, BRIDGED.name, False)
-    assert record["limits"] == LIMITS
+    assert record["limits"] == LIMITS and record["dropped"] == {L: 0, R: 0}
     assert [(p["rule"], p["ok"]) for p in record["pairs"]] == [("count", False), (None, True)]
 
 

@@ -22,6 +22,7 @@ runs on the four domes, 20 Nov to 23 Dec 2026, and simulation, as its comment sa
 summary's licks) are judged by the window alone.
 """
 
+from bisect import bisect_right
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -45,10 +46,12 @@ NEAR_S = (NEAR_TICKS + 0.5) * TICK_S
 @dataclass(frozen=True)
 class Contacts:
     """One detector's contacts: onset times, seconds on the Harp clock, sorted; off the matching offsets (the same
-    length; a contact still on at the end has none and ends at infinity), None when only onsets are known."""
+    length; a contact still on at the end has none and ends at infinity), None when only onsets are known; dropped the
+    events read but left out as out of time order (in_time_order)."""
 
     on: np.ndarray
     off: np.ndarray | None = None
+    dropped: int = 0
 
 
 def harp_events(data: bytes, address: int = REGISTER) -> list[tuple[float, int]]:
@@ -74,9 +77,34 @@ def harp_events(data: bytes, address: int = REGISTER) -> list[tuple[float, int]]
     return out
 
 
+def in_time_order(events: list[tuple[float, int]]) -> list[tuple[float, int]]:
+    """The most events, kept in file order, whose times never go back (the longest such subsequence). One board's clock
+    only runs forward, so an event out of that order is not real: the 8-bit checksum lets about 1 in 256 garbled
+    messages through after a resync, each with a garbage time. Sorting would keep such an event and move it to its
+    garbage time, among real contacts or hours away as a stray onset; dropping only an event earlier than the one before
+    would drop every real event after one stamped hours ahead. The longest subsequence drops the stray event either way.
+    A stray event whose time happens to fall between its neighbours', or the last event stamped later, cannot be told
+    from a real one and is kept."""
+    tails, ends, before = [], [], [-1] * len(events)  # tails[k]: the least last time of an in-order k + 1 events
+    for i, (t, _) in enumerate(events):
+        k = bisect_right(tails, t)
+        before[i] = ends[k - 1] if k else -1
+        if k == len(tails):
+            tails.append(t)
+            ends.append(i)
+        else:
+            tails[k], ends[k] = t, i
+    keep, i = [], ends[-1] if ends else -1
+    while i >= 0:
+        keep.append(events[i])
+        i = before[i]
+    return keep[::-1]
+
+
 def contacts(events: list[tuple[float, int]]) -> Contacts:
     """A detector's contacts from its LickState events in time order: on when any detector bit goes from clear to set,
-    off when all are clear again. Starts from no contact, so a first event already low is no offset."""
+    off when all are clear again, so an event repeating the state changes nothing. Starts from no contact, so a first
+    event already low is no offset."""
     on, off, touching = [], [], False
     for seconds, value in events:
         if value and not touching:
@@ -90,9 +118,12 @@ def contacts(events: list[tuple[float, int]]) -> Contacts:
 
 
 def read_contacts(paths: list[Path]) -> Contacts:
-    """One detector's contacts from its register-32 files, read in name order (their `<DateTime>`)."""
+    """One detector's contacts from its register-32 files, read in name order (their `<DateTime>`), events out of time
+    order dropped (in_time_order) and counted."""
     events = [e for p in sorted(paths, key=lambda p: p.name) for e in harp_events(Path(p).read_bytes())]
-    return contacts(events)
+    kept = in_time_order(events)
+    found = contacts(kept)
+    return Contacts(found.on, found.off, len(events) - len(kept))
 
 
 def gaps(a_on: np.ndarray, b_on: np.ndarray) -> np.ndarray:
@@ -185,10 +216,12 @@ def judge(detectors: dict[str, Contacts], limits: dict) -> list[dict]:
 
 
 def record(experiment: Path, detectors: dict[str, Contacts], limits: dict) -> dict:
-    """A run's verdict: `version` 1, `experiment` (its folder's name), `passed`, `limits` as judged and `pairs` (judge's)."""
+    """A run's verdict: `version` 1, `experiment` (its folder's name), `passed`, `limits` as judged, `dropped` (each
+    detector's events left out as out of time order) and `pairs` (judge's)."""
     pairs = judge(detectors, limits)
+    dropped = {name: detectors[name].dropped for name in sorted(detectors)}
     return {"version": 1, "experiment": Path(experiment).name, "passed": all(p["ok"] for p in pairs),
-            "limits": dict(limits), "pairs": pairs}
+            "limits": dict(limits), "dropped": dropped, "pairs": pairs}
 
 
 def experiment_detectors(experiment: Path) -> dict[str, Contacts]:
