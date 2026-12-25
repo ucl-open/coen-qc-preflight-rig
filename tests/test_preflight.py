@@ -63,11 +63,14 @@ def test_a_wrong_device_entry_is_refused(tmp_path):
 
 
 def _raw(check, rows):
-    """A check's folder: its raw.csv rows, with a projector's timing that passes (test_projector_timing tests it)."""
+    """A check's folder: its raw.csv rows, with a projector's timing and the spouts' touches that pass
+    (test_projector_timing and test_spout_touch test them)."""
     from test_projector_timing import write_good
+    from test_spout_touch import write_good as touched
 
     check.mkdir(parents=True, exist_ok=True)
     write_good(check)
+    touched(check)
     judge.raw_path(check).write_text("device,measure,value,detail\n" + "".join(",".join(r) + "\n" for r in rows), encoding="utf-8")
     return check
 
