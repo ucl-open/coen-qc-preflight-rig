@@ -30,15 +30,24 @@ licketySplit: { minMessages: 1 }
 # 3 ticks gives about 2.3 ties per near and mostly fails. The recount of ties and near at 2 ticks over the 483 runs and
 # BLUE-OPTO-2's raw files is still owed (`near` is in the record for it). What it cannot catch: a bridge with more than
 # 2 ticks between boards that is also symmetric (at +/-5 ticks, 0.8 ties per near, as a mouse's: 0 to 1 of 10 failed);
-# a mouse whose near-simultaneous touches sit close together can fail as a bridge, the counts being small (about 8 to
-# 25) and the ratio noisy (in simulation: sd about 111 us, the fixture's spread, on 0.5% of licks failed 3 of 40 runs;
-# sd 90 us 14 of 40; these vary by run of the simulation, a second audit got 6 of 40 and 12 of 40; all within +/-100 us
-# 10 of 10); a mouse that habitually touches the left spout then the right inside one contact, 5 to 18 ms apart, fails
-# as a bridge by count once it does so on about 2% of its licks (40 of 40 simulated runs; on 1%, 0 of 40), and the 483
-# runs had no clean run like that (none past 13 coupled one way); and a one-way bridge, whatever its latency, whose
-# bridged contacts are under about 4 times a busy two-spout mouse's chance onsets the other way (about 30 against 40
-# passed; a strong one on 150 of 3000 left contacts was flagged in 19 of 40 runs, in a second audit's 24 of 40).
-lickCrosstalk: { windowMs: 20, minCoupled: 20, minRatio: 4, minShareCoupled: 4, minShare: 0.8, minTies: 8, minTieRatio: 2 }
+# a mouse whose near-simultaneous touches sit close together fails as a bridge once minTies (8) of them land within 2
+# ticks and outnumber those 3 to 10 ticks apart minTieRatio to 1, a count, whatever share of its licks that is, and
+# the counts are small and noisy (in simulated busy runs of about 2500 left licks: sd about 111 us, the fixture's
+# spread, on 0.5% of licks failed 3 of 40 runs; sd 90 us 14 of 40; these vary by run of the simulation, a second audit
+# got 6 of 40 and 12 of 40; all within +/-100 us 10 of 10); a mouse that habitually touches the left spout then the
+# right inside one contact, 5 to 18 ms apart, fails as a bridge by count once about minCoupled (20) such sweeps fall in
+# one run, whatever share of its licks that is (in simulated busy runs of about 2500 left licks, sweeps on 0.5% of
+# them failed 3 of 40 runs and on 1% 37 of 40; a quieter run takes a larger share), and the 483 runs had no clean run
+# like that (none past 13 coupled one way); and a one-way bridge, whatever its latency, whose bridged contacts are
+# under about 4 times a busy two-spout mouse's chance onsets the other way (about 30 against 40 passed; a strong one on
+# 150 of 3000 left contacts was flagged in 19 of 40 runs, in a second audit's 24 of 40).
+# maxDropped 5: a detector with more of its events out of time order (lick_crosstalk.in_time_order) fails its pairs as
+# unreadable, not a bridge. Damage costs about one dropped event a forged message (one passes its 8-bit checksum about
+# 1 in 256 resyncs): 4000 files damaged in 1 to 5 places dropped 0 (3979), 1 (20) or 2 (1). A board's clock stepping
+# back mid-file drops every event on the shorter side of the step (10 s back 10%, 50% and 90% into the bridged
+# fixture's 300 events: 10, 22 and 30 dropped; at 22 its coupled fell from 146 to 63).
+lickCrosstalk: { windowMs: 20, minCoupled: 20, minRatio: 4, minShareCoupled: 4, minShare: 0.8, minTies: 8, minTieRatio: 2,
+                 maxDropped: 5 }
 # camera: frames per second over the frequency of the trigger whose wiring line (CameraTrigger) names the camera; a
 # PylonCamera no line names runs free, held to freeRunningRateFraction of its pfsPath's AcquisitionFrameRate.
 camera: { minRateFraction: 0.98, freeRunningRateFraction: 0.90 }

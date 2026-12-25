@@ -19,7 +19,9 @@ contacts, as a single-spout mouse's right one); and either way by rule `ties`, `
 `minTieRatio` times `near`, the onsets 3 to NEAR_TICKS apart (a mouse touching both spouts almost at once spreads its
 onsets over several ticks, a bridge keeps them within two) (config/thresholds.yml `lickCrosstalk`, chosen from 483
 runs on the four domes, 20 Nov to 23 Dec 2026, and simulation, as its comment says, with what it cannot catch). Onsets alone (an experiment
-summary's licks) are judged by the window alone.
+summary's licks) are judged by the window alone. A pair with more than `maxDropped` of either detector's events out of
+time order (in_time_order: a board's clock that stepped back mid-file) fails by rule `unreadable`, no bridge: the
+dropped events leave its counts unjudgeable.
 """
 
 from bisect import bisect_right
@@ -175,8 +177,9 @@ def near(a_on: np.ndarray, b_on: np.ndarray) -> int:
 def pair(a_name: str, a: Contacts, b_name: str, b: Contacts, limits: dict) -> dict:
     """One direction's entry: `from` A `to` B, `coupled` (B's onsets coupled to A) of `onsets` (B's), `reverse` (A's
     coupled to B), `ties` (onsets of both at most TIE_TICKS apart), `near` (3 to NEAR_TICKS apart), `medianLatencyMs`
-    (null with none coupled), `rule` (`count`, `share`, `ties` or null: the rule it failed by, in that order), `ok` and
-    `why`."""
+    (null with none coupled), `rule` (`unreadable`, `count`, `share`, `ties` or null: the rule it failed by, in that
+    order), `ok` and `why`. `unreadable` is no bridge: more than `maxDropped` of A's or B's events out of time order, a
+    board's clock that stepped back mid-file, whose dropped events leave the counts unjudgeable."""
     window = limits["windowMs"] / 1000
     lags = coupled_latencies(a, b.on, window)
     reverse = len(coupled_latencies(b, a.on, window))
@@ -185,7 +188,10 @@ def pair(a_name: str, a: Contacts, b_name: str, b: Contacts, limits: dict) -> di
     entry = {"from": a_name, "to": b_name, "coupled": coupled, "onsets": len(b.on), "reverse": reverse, "ties": tied,
              "near": close, "medianLatencyMs": round(float(np.median(lags)) * 1000, 2) if coupled else None}
     one_way = coupled >= limits["minRatio"] * (reverse + 1)
-    if one_way and coupled >= limits["minCoupled"]:
+    backwards = [(name, c.dropped) for name, c in ((a_name, a), (b_name, b)) if c.dropped > limits["maxDropped"]]
+    if backwards:
+        entry["rule"] = "unreadable"
+    elif one_way and coupled >= limits["minCoupled"]:
         entry["rule"] = "count"
     elif one_way and coupled >= limits["minShareCoupled"] and coupled >= limits["minShare"] * len(b.on):
         entry["rule"] = "share"
@@ -196,6 +202,10 @@ def pair(a_name: str, a: Contacts, b_name: str, b: Contacts, limits: dict) -> di
     entry["ok"] = entry["rule"] is None
     if entry["ok"]:
         entry["why"] = ""
+    elif backwards:
+        entry["why"] = "; ".join(
+            f"{name}'s file's times ran backwards: {n} events out of time order were dropped, more than maxDropped "
+            f"({limits['maxDropped']}), so its contacts cannot be judged; not a bridge" for name, n in backwards)
     elif entry["rule"] == "ties":
         entry["why"] = (
             f"{tied} of {b_name}'s {len(b.on)} onsets started within {TIE_TICKS * TICK_S * 1e6:g} us of a {a_name} onset "
@@ -217,7 +227,8 @@ def judge(detectors: dict[str, Contacts], limits: dict) -> list[dict]:
 
 def record(experiment: Path, detectors: dict[str, Contacts], limits: dict) -> dict:
     """A run's verdict: `version` 1, `experiment` (its folder's name), `passed`, `limits` as judged, `dropped` (each
-    detector's events left out as out of time order) and `pairs` (judge's)."""
+    detector's events left out as out of time order; over `maxDropped` its pairs are `unreadable`) and `pairs`
+    (judge's)."""
     pairs = judge(detectors, limits)
     dropped = {name: detectors[name].dropped for name in sorted(detectors)}
     return {"version": 1, "experiment": Path(experiment).name, "passed": all(p["ok"] for p in pairs),

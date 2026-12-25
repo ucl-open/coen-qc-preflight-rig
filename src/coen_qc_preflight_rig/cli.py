@@ -70,18 +70,24 @@ def main(argv: list[str] | None = None) -> int:
     return 0 if record["passed"] else 1
 
 
+# The licks command's exit codes, none of them 1 (an unhandled exception) or 2 (argparse's usage error).
+LICKS_CLEAN, LICKS_TOO_FEW, LICKS_UNREADABLE, LICKS_BRIDGE = 0, 3, 4, 5
+
+
 def licks(experiment: Path, out: Path, thresholds: Path) -> int:
-    """The run's lick crosstalk record (lick_crosstalk.record) at `out`: exit 0 clean, 1 a bridge found, 3 fewer than
-    two detectors' lick files in the folder (nothing written)."""
+    """The run's lick crosstalk record (lick_crosstalk.record) at `out`: exit 0 clean; 5 a bridge found (a pair failed
+    by count, share or ties); 4 not judged, a pair `unreadable` and none a bridge; 3 fewer than two detectors' lick
+    files in the folder (nothing written)."""
     limits = (yaml.safe_load(Path(thresholds).read_text(encoding="utf-8")) or {})["lickCrosstalk"]
     detectors = lick_crosstalk.experiment_detectors(experiment)
     if len(detectors) < 2:
         print(f"{experiment} has lick files from {len(detectors)} LicketySplit, two needed", file=sys.stderr)
-        return 3
+        return LICKS_TOO_FEW
     record = lick_crosstalk.record(experiment, detectors, limits)
     judge.write(record, out)
     print(json.dumps(record, indent=2))
-    return 0 if record["passed"] else 1
+    rules = {p["rule"] for p in record["pairs"]} - {None}
+    return LICKS_BRIDGE if rules - {"unreadable"} else LICKS_UNREADABLE if rules else LICKS_CLEAN
 
 
 if __name__ == "__main__":

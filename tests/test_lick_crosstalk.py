@@ -4,6 +4,8 @@ both spouts, onsets from its summary)."""
 
 import csv
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -279,9 +281,70 @@ def test_a_stray_message_out_of_time_order_changes_no_count(tmp_path, run, name,
         assert all(rule is None for *_, rule in verdicts(clean))
 
 
+def stepped_back(messages: list[bytes], at: float, seconds: float = 10.0) -> list[bytes]:
+    """The messages with the board's clock stepping `seconds` back `at` that fraction of the way through."""
+    k = int(at * len(messages))
+    return messages[:k] + [message(t - seconds, v) for m in messages[k:] for t, v in lc.harp_events(m)]
+
+
+@pytest.mark.parametrize("strays, rule", [(LIMITS["maxDropped"], "count"), (LIMITS["maxDropped"] + 1, "unreadable")])
+def test_more_than_maxDropped_events_out_of_order_is_unreadable(tmp_path, strays, rule):
+    # forged messages, one dropped each, spread through the left file: maxDropped of them are still judged
+    messages = run_messages(BRIDGED)
+    left = messages[L]
+    for j in range(strays):
+        k = (j + 1) * len(left) // (strays + 1)
+        left = left[:k] + [message(1.0, 1)] + left[k:]
+    messages[L] = left
+    detectors = lc.experiment_detectors(raw_run(tmp_path, messages))
+    assert detectors[L].dropped == strays
+    assert direction(lc.judge(detectors, LIMITS), L)["rule"] == rule
+
+
+def test_a_clock_stepping_back_mid_file_is_unreadable_not_a_bridge(tmp_path):
+    # 10 s back halfway through the bridged run's left file: 22 dropped cut coupled from 146 to 63 (fifth stand-in audit)
+    messages = run_messages(BRIDGED)
+    messages[L] = stepped_back(messages[L], 0.5)
+    out = tmp_path / "out.json"
+    assert cli.main(["licks", str(raw_run(tmp_path / "run", messages)), str(out)]) == cli.LICKS_UNREADABLE
+    record = json.loads(out.read_text(encoding="utf-8"))
+    assert not record["passed"] and record["dropped"] == {L: 22, R: 0}
+    assert [(p["rule"], p["ok"]) for p in record["pairs"]] == [("unreadable", False)] * 2
+    why = record["pairs"][0]["why"]
+    assert "LicketySplit-Left's file's times ran backwards: 22 events out of time order were dropped" in why
+    assert "not a bridge" in record["pairs"][1]["why"]
+
+
+def test_a_bridge_found_outranks_an_unreadable_detector(tmp_path):
+    # a third detector's clock stepped back: its pairs are unreadable, the bridged pair is still a bridge
+    messages = run_messages(BRIDGED)
+    third = "LicketySplit-Third"
+    messages[third] = stepped_back(messages[R], 0.5)
+    out = tmp_path / "out.json"
+    assert cli.main(["licks", str(raw_run(tmp_path / "run", messages)), str(out)]) == cli.LICKS_BRIDGE
+    rules = {(p["from"], p["to"]): p["rule"] for p in json.loads(out.read_text(encoding="utf-8"))["pairs"]}
+    assert rules[(L, R)] == "count" and rules[(L, third)] == rules[(third, R)] == "unreadable"
+
+
+def test_the_licks_command_s_exit_codes_never_collide_with_a_crash_or_a_usage_error(tmp_path):
+    codes = {cli.LICKS_CLEAN, cli.LICKS_TOO_FEW, cli.LICKS_UNREADABLE, cli.LICKS_BRIDGE}
+    assert len(codes) == 4 and not codes & {1, 2}
+    run = [sys.executable, "-m", "coen_qc_preflight_rig.cli", "licks", str(BRIDGED), str(tmp_path / "out.json")]
+    crash = subprocess.run(run + ["--thresholds", str(tmp_path / "missing.yml")], capture_output=True)
+    assert crash.returncode == 1 and b"FileNotFoundError" in crash.stderr
+    assert subprocess.run(run + ["--no-such-flag"], capture_output=True).returncode == 2
+    assert subprocess.run(run, capture_output=True).returncode == cli.LICKS_BRIDGE
+
+
+def test_a_clean_run_exits_0(tmp_path):
+    out = tmp_path / "out.json"
+    assert cli.main(["licks", str(raw_run(tmp_path / "run", two_spouts_messages())), str(out)]) == cli.LICKS_CLEAN
+    assert json.loads(out.read_text(encoding="utf-8"))["passed"]
+
+
 def test_the_licks_command_writes_the_run_record(tmp_path):
     out = tmp_path / "licks.json"
-    assert cli.main(["licks", str(BRIDGED), str(out)]) == 1
+    assert cli.main(["licks", str(BRIDGED), str(out)]) == cli.LICKS_BRIDGE
     record = json.loads(out.read_text(encoding="utf-8"))
     assert (record["version"], record["experiment"], record["passed"]) == (1, BRIDGED.name, False)
     assert record["limits"] == LIMITS and record["dropped"] == {L: 0, R: 0}
@@ -291,5 +354,5 @@ def test_the_licks_command_writes_the_run_record(tmp_path):
 def test_the_licks_command_needs_two_detectors(tmp_path, capsys):
     (tmp_path / L).mkdir()
     (tmp_path / L / f"{L}_32_2026-12-23T10-40-39+00-00.bin").write_bytes(message(1.0, 1))
-    assert cli.main(["licks", str(tmp_path), str(tmp_path / "out.json")]) == 3
+    assert cli.main(["licks", str(tmp_path), str(tmp_path / "out.json")]) == cli.LICKS_TOO_FEW
     assert "two needed" in capsys.readouterr().err and not (tmp_path / "out.json").exists()
