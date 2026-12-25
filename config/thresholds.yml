@@ -10,7 +10,9 @@ licketySplit: { minMessages: 1 }
 # coupled; one way at minRatio times the reverse count + 1, the direction fails by rule count (minCoupled or more) or
 # rule share (minShareCoupled or more and minShare of B's onsets). Onsets of both at most 2 ticks (64 us) apart are ties
 # (lick_crosstalk TIE_TICKS: two boards stamp one instant a tick or so apart), coupled neither way (a bridge driving both
-# at once has no direction); minTies or more fail both directions by rule ties. From 483 runs on the four domes, 20 Nov to 23 Dec 2026 (summary
+# at once has no direction); onsets 3 to 10 ticks (96 to 320 us) apart are near (lick_crosstalk NEAR_TICKS). Both
+# directions fail by rule ties at minTies or more ties that are also at least minTieRatio times near: a bridge's onsets sit
+# at 0 to 2 ticks, a mouse touching both spouts almost at once spreads its onsets over several. From 483 runs on the four domes, 20 Nov to 23 Dec 2026 (summary
 # onsets): no run off BLUE-OPTO-2's fault went past 13 coupled one way (that run was on BLUE-OPTO-2, 14 Dec, 0.7% of its
 # onsets), and the most coupled, 31, came with 19 the other way (GREEN-DOME-1, a mouse licking both spouts); clean runs
 # at a share of 50% or more had 1 or 2 coupled (1 of 1, 2 of 3). BLUE-OPTO-2 from 16 Dec: 12 runs by count (63 to 2979,
@@ -19,8 +21,18 @@ licketySplit: { minMessages: 1 }
 # 23 Nov, 1) and BLUE-OPTO-2's raw files from 16 Dec none (counted before ties took in 2 ticks; not recounted since, the
 # summaries being on jacuzzi, down from 25 Dec); by chance (onsets left x right x 5 ticks / the run's length) the busiest
 # run expects about 1.85, so 8 or more about 1 in 1000 (4 or more would be 12%). A real mouse does touch both spouts at
-# once now and then: GREEN-DOME-1 23 Nov's fixture has onsets 64 us apart once and 96 us apart 3 times.
-lickCrosstalk: { windowMs: 20, minCoupled: 20, minRatio: 4, minShareCoupled: 4, minShare: 0.8, minTies: 8 }
+# once now and then: GREEN-DOME-1 23 Nov's fixture has 6 of its 116 right onsets within 160 us of a left one, at 2, 3, 3,
+# 3, 4 and 5 ticks, far above chance, so ties alone against minTies could fail a busy two-spout mouse (stand-in audit,
+# 25 Dec: 2% of licks doubled within +/-200 us gave 19 to 31 ties). minTieRatio 2, set from simulation (the auditor's
+# lick generator, 10 runs each) and the two fixtures, not from the survey: the fixture's mouse has 1 tie to 5 near (0.2);
+# simulated mice with 2 to 10% of licks doubled within +/-200 to +/-1000 us had 0.2 to 0.8 ties per near and all passed;
+# bridges with 0 to 2 ticks between boards had near only by chance and failed from 10 bridged contacts in a busy run up;
+# 3 ticks gives about 2.3 ties per near and mostly fails. The recount of ties and near at 2 ticks over the 483 runs and
+# BLUE-OPTO-2's raw files is still owed (`near` is in the record for it). What it cannot catch: a bridge with more than
+# 2 ticks between boards that is also symmetric (at +/-5 ticks, 0.8 ties per near, as a mouse's: 0 to 1 of 10 failed);
+# a mouse touching both spouts within about +/-100 us (3 ticks) would fail as a bridge; and a weak one-way bridge hidden
+# by a busy two-spout mouse's chance onsets the other way (about 30 against 40 passed, in the audit's simulation).
+lickCrosstalk: { windowMs: 20, minCoupled: 20, minRatio: 4, minShareCoupled: 4, minShare: 0.8, minTies: 8, minTieRatio: 2 }
 # camera: frames per second over the frequency of the trigger whose wiring line (CameraTrigger) names the camera; a
 # PylonCamera no line names runs free, held to freeRunningRateFraction of its pfsPath's AcquisitionFrameRate.
 camera: { minRateFraction: 0.98, freeRunningRateFraction: 0.90 }

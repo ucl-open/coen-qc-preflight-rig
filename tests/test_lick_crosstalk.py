@@ -75,6 +75,51 @@ def test_ties_reach_TIE_TICKS_and_no_further():
     assert [lc.ties(a, a + k * lc.TICK_S) for k in (-3, -2, 0, 2, 3)] == [0, 1, 1, 1, 0]
 
 
+def test_near_runs_from_3_ticks_to_NEAR_TICKS():
+    a = np.array([1.0])
+    assert [lc.near(a, a + k * lc.TICK_S) for k in (-11, -10, -3, -2, 0, 3, 10, 11)] == [0, 1, 1, 0, 0, 1, 1, 0]
+
+
+def busy_mouse(rng, n, seconds=3600.0):
+    """A licking mouse on one spout: bouts of 5 to 40 licks at 7 Hz, on the Harp tick (the stand-in audit's generator)."""
+    on, t = [], 0.0
+    while len(on) < n and t < seconds:
+        t += rng.exponential(seconds / (n / 20))
+        k = rng.integers(5, 40)
+        on += list(t + np.arange(k) / 7.0 + rng.normal(0, 0.01, k))
+    return np.sort(np.round(np.asarray(on[:n]) / lc.TICK_S) * lc.TICK_S)
+
+
+def test_a_busy_mouse_touching_both_spouts_almost_at_once_passes():
+    # 2% of its left licks also on the right within +/-200 us: about 25 ties, which minTies alone failed (stand-in audit),
+    # but with more near beside them, as GREEN-DOME-1's mouse (1 tie, 5 near)
+    rng = np.random.default_rng(1)
+    for _ in range(3):
+        left = busy_mouse(rng, 3000)
+        double = rng.choice(left, 60, replace=False) + rng.uniform(-200e-6, 200e-6, 60)
+        right = np.sort(np.r_[busy_mouse(rng, 2940), np.round(double / lc.TICK_S) * lc.TICK_S])
+        pairs = lc.judge({L: licks(left, 35), R: licks(right, 35)}, LIMITS)
+        assert pairs[0]["ties"] >= LIMITS["minTies"] and pairs[0]["near"] > pairs[0]["ties"]
+        assert all(p["ok"] for p in pairs)
+
+
+def test_a_bridge_up_to_2_ticks_apart_in_a_busy_two_spout_run_fails_by_ties():
+    rng = np.random.default_rng(2)
+    left = busy_mouse(rng, 3000)
+    bridged = rng.choice(left, 20, replace=False) + rng.integers(-2, 3, 20) * lc.TICK_S
+    right = np.sort(np.r_[busy_mouse(rng, 1000), bridged])
+    pairs = lc.judge({L: licks(left, 35), R: licks(right, 35)}, LIMITS)
+    assert [p["rule"] for p in pairs] == ["ties"] * 2 and pairs[0]["ties"] >= 20
+
+
+@pytest.mark.parametrize("near, rule", [(5, "ties"), (6, None)])
+def test_ties_fail_only_at_minTieRatio_times_near(near, rule):
+    # 10 right onsets on a left onset's tick, `near` more 5 ticks after one, the rest 60 ms after
+    right = np.r_[EVERY[:10], EVERY[10:10 + near] + 5 * lc.TICK_S, EVERY[10 + near:] + 0.06]
+    pairs = lc.judge({L: licks(EVERY), R: licks(right)}, LIMITS)
+    assert [(p["ties"], p["near"], p["rule"]) for p in pairs] == [(10, near, rule)] * 2
+
+
 @pytest.mark.parametrize("n, rule", [(LIMITS["minTies"] - 1, None), (LIMITS["minTies"], "ties")])
 def test_a_few_incidental_ties_pass_and_minTies_fails(n, rule):
     # a mouse alternating spouts, n of its right onsets landing on a left onset's tick
@@ -152,7 +197,7 @@ def test_a_real_bridged_run_fails_left_to_right_only():
     left, right = direction(pairs, L), direction(pairs, R)
     assert not left["ok"] and left["coupled"] >= 0.9 * left["onsets"] and left["medianLatencyMs"] < 2
     assert right["ok"] and right["coupled"] <= 2
-    assert left["ties"] == 0  # its closest onsets 288 us apart, past TIE_TICKS
+    assert (left["ties"], left["near"]) == (0, 3)  # its closest onsets 288 us apart, past TIE_TICKS
 
 
 def test_a_real_mouse_licking_both_spouts_passes():
@@ -163,6 +208,7 @@ def test_a_real_mouse_licking_both_spouts_passes():
     pairs = lc.judge(detectors, LIMITS)
     assert all(p["ok"] for p in pairs)
     assert min(p["coupled"] for p in pairs) >= 5  # close onsets there are, both ways
+    assert [(p["ties"], p["near"]) for p in pairs] == [(1, 5)] * 2  # at 2, 3, 3, 3, 4 and 5 ticks
 
 
 def test_the_licks_command_writes_the_run_record(tmp_path):

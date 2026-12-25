@@ -15,9 +15,10 @@ So for each ordered pair (A, B), B's onsets `coupled` to A are those starting af
 Onsets of both at most TIE_TICKS (2, 64 us) apart are `ties`, in neither. A pair is one way when `coupled` is at least `minRatio` times
 `reverse` + 1, and fails, one way, by its `rule`: `count`, `coupled` at least `minCoupled`; or `share`, `coupled` at
 least `minShareCoupled` and `minShare` of B's onsets (a detector that barely fires but almost only inside the other's
-contacts, as a single-spout mouse's right one); and either way by rule `ties`, `ties` at least `minTies` (no mouse
-touches both spouts within 64 us again and again) (config/thresholds.yml `lickCrosstalk`,
-chosen from 483 runs on the four domes, 20 Nov to 23 Dec 2026, as its comment says). Onsets alone (an experiment
+contacts, as a single-spout mouse's right one); and either way by rule `ties`, `ties` at least `minTies` and at least
+`minTieRatio` times `near`, the onsets 3 to NEAR_TICKS apart (a mouse touching both spouts almost at once spreads its
+onsets over several ticks, a bridge keeps them within two) (config/thresholds.yml `lickCrosstalk`, chosen from 483
+runs on the four domes, 20 Nov to 23 Dec 2026, and simulation, as its comment says, with what it cannot catch). Onsets alone (an experiment
 summary's licks) are judged by the window alone.
 """
 
@@ -34,6 +35,11 @@ TICK_S = 32e-6  # the Harp clock's tick
 # two-spout mouse's (GREEN-DOME-1, 23 Nov 2026, tests/fixtures).
 TIE_TICKS = 2
 TIE_S = (TIE_TICKS + 0.5) * TICK_S
+# Onsets of both 3 to NEAR_TICKS apart are `near`, the band ties are weighed against: a bridge's onsets sit at 0 to
+# TIE_TICKS, while a mouse touching both spouts almost at once spreads its onsets over several ticks (GREEN-DOME-1's
+# fixture: 1 tie, 5 near, at 2, 3, 3, 3, 4 and 5 ticks), and chance fills the near band 16/5 times as fast as the ties.
+NEAR_TICKS = 10
+NEAR_S = (NEAR_TICKS + 0.5) * TICK_S
 
 
 @dataclass(frozen=True)
@@ -89,15 +95,20 @@ def read_contacts(paths: list[Path]) -> Contacts:
     return contacts(events)
 
 
-def tied(a_on: np.ndarray, b_on: np.ndarray) -> np.ndarray:
-    """Which of B's onsets are within TIE_TICKS of one of A's: a bridge driving both at once, in no direction."""
+def gaps(a_on: np.ndarray, b_on: np.ndarray) -> np.ndarray:
+    """Seconds from each of B's onsets to the nearest of A's, either side (infinity with A empty)."""
     b_on = np.asarray(b_on, dtype=float)
     if not len(a_on) or not len(b_on):
-        return np.zeros(len(b_on), dtype=bool)
+        return np.full(len(b_on), np.inf)
     i = np.searchsorted(a_on, b_on)
     before = np.abs(b_on - a_on[np.clip(i - 1, 0, len(a_on) - 1)])
     after = np.abs(a_on[np.clip(i, 0, len(a_on) - 1)] - b_on)
-    return np.minimum(before, after) <= TIE_S
+    return np.minimum(before, after)
+
+
+def tied(a_on: np.ndarray, b_on: np.ndarray) -> np.ndarray:
+    """Which of B's onsets are within TIE_TICKS of one of A's: a bridge driving both at once, in no direction."""
+    return gaps(a_on, b_on) <= TIE_S
 
 
 def coupled_latencies(a: Contacts, b_on: np.ndarray, window_s: float) -> np.ndarray:
@@ -115,28 +126,39 @@ def coupled_latencies(a: Contacts, b_on: np.ndarray, window_s: float) -> np.ndar
     return lag[keep]
 
 
+def _band(a_on: np.ndarray, b_on: np.ndarray, low_s: float, high_s: float) -> int:
+    """Onsets of one with the nearest of the other over low_s and at most high_s away: the fewer of the two ways round."""
+    return int(min(((g > low_s) & (g <= high_s)).sum() for g in (gaps(a_on, b_on), gaps(b_on, a_on))))
+
+
 def ties(a_on: np.ndarray, b_on: np.ndarray) -> int:
     """Ties between A's and B's onsets: the fewer of A's tied to B's and B's tied to A's, the same either way round."""
-    return int(min(tied(a_on, b_on).sum(), tied(b_on, a_on).sum()))
+    return _band(a_on, b_on, -1.0, TIE_S)
+
+
+def near(a_on: np.ndarray, b_on: np.ndarray) -> int:
+    """Onsets of both 3 to NEAR_TICKS apart, counted as ties are: the band a mouse's ties come with and a bridge's not."""
+    return _band(a_on, b_on, TIE_S, NEAR_S)
 
 
 def pair(a_name: str, a: Contacts, b_name: str, b: Contacts, limits: dict) -> dict:
     """One direction's entry: `from` A `to` B, `coupled` (B's onsets coupled to A) of `onsets` (B's), `reverse` (A's
-    coupled to B), `ties` (onsets of both at most TIE_TICKS apart), `medianLatencyMs` (null with none coupled), `rule`
-    (`count`, `share`, `ties` or null: the rule it failed by, in that order), `ok` and `why`."""
+    coupled to B), `ties` (onsets of both at most TIE_TICKS apart), `near` (3 to NEAR_TICKS apart), `medianLatencyMs`
+    (null with none coupled), `rule` (`count`, `share`, `ties` or null: the rule it failed by, in that order), `ok` and
+    `why`."""
     window = limits["windowMs"] / 1000
     lags = coupled_latencies(a, b.on, window)
     reverse = len(coupled_latencies(b, a.on, window))
     coupled = len(lags)
-    tied = ties(a.on, b.on)
+    tied, close = ties(a.on, b.on), near(a.on, b.on)
     entry = {"from": a_name, "to": b_name, "coupled": coupled, "onsets": len(b.on), "reverse": reverse, "ties": tied,
-             "medianLatencyMs": round(float(np.median(lags)) * 1000, 2) if coupled else None}
+             "near": close, "medianLatencyMs": round(float(np.median(lags)) * 1000, 2) if coupled else None}
     one_way = coupled >= limits["minRatio"] * (reverse + 1)
     if one_way and coupled >= limits["minCoupled"]:
         entry["rule"] = "count"
     elif one_way and coupled >= limits["minShareCoupled"] and coupled >= limits["minShare"] * len(b.on):
         entry["rule"] = "share"
-    elif tied >= limits["minTies"]:
+    elif tied >= limits["minTies"] and tied >= limits["minTieRatio"] * close:
         entry["rule"] = "ties"
     else:
         entry["rule"] = None
@@ -145,7 +167,8 @@ def pair(a_name: str, a: Contacts, b_name: str, b: Contacts, limits: dict) -> di
         entry["why"] = ""
     elif entry["rule"] == "ties":
         entry["why"] = (
-            f"{tied} of {b_name}'s {len(b.on)} onsets started within {TIE_TICKS * TICK_S * 1e6:g} us of a {a_name} onset: one contact "
+            f"{tied} of {b_name}'s {len(b.on)} onsets started within {TIE_TICKS * TICK_S * 1e6:g} us of a {a_name} onset "
+            f"({close} {(TIE_TICKS + 1) * TICK_S * 1e6:g} to {NEAR_TICKS * TICK_S * 1e6:g} us from one): one contact "
             f"registers on both detectors; look for water or a wire bridging the spouts")
     else:
         entry["why"] = (
