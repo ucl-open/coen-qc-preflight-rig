@@ -347,7 +347,7 @@ def test_the_licks_command_writes_the_run_record(tmp_path):
     assert cli.main(["licks", str(BRIDGED), str(out)]) == cli.LICKS_BRIDGE
     record = json.loads(out.read_text(encoding="utf-8"))
     assert (record["version"], record["experiment"], record["passed"]) == (1, BRIDGED.name, False)
-    assert record["limits"] == LIMITS and record["dropped"] == {L: 0, R: 0}
+    assert record["limits"] == LIMITS and record["dropped"] == record["unread"] == {L: 0, R: 0}
     assert [(p["rule"], p["ok"]) for p in record["pairs"]] == [("count", False), (None, True)]
 
 
@@ -356,3 +356,57 @@ def test_the_licks_command_needs_two_detectors(tmp_path, capsys):
     (tmp_path / L / f"{L}_32_2026-12-23T10-40-39+00-00.bin").write_bytes(message(1.0, 1))
     assert cli.main(["licks", str(tmp_path), str(tmp_path / "out.json")]) == cli.LICKS_TOO_FEW
     assert "two needed" in capsys.readouterr().err and not (tmp_path / "out.json").exists()
+
+
+def test_the_licks_command_refuses_a_missing_experiment_folder_as_a_usage_error(tmp_path, capsys):
+    # not 3, a rig with one detector: a wrong path is the caller's mistake, not the rig's
+    with pytest.raises(SystemExit) as stop:
+        cli.main(["licks", str(tmp_path / "no-such-run"), str(tmp_path / "out.json")])
+    assert stop.value.code == 2 and "no experiment folder" in capsys.readouterr().err
+    assert not (tmp_path / "out.json").exists()
+
+
+def bad_checksums(messages: list[bytes]) -> list[bytes]:
+    return [m[:-1] + bytes([(m[-1] + 1) & 0xFF]) for m in messages]
+
+
+# A file whose bytes yield no event read as 0 onsets and passed clean (stand-in audit at 6acc2dd, 26 Dec 2026).
+@pytest.mark.parametrize("damage", ["noise", "zeros", "bad checksums"])
+def test_a_lick_file_that_yields_no_event_is_unreadable_not_clean(tmp_path, damage):
+    messages = two_spouts_messages()
+    size = len(b"".join(messages[R]))
+    messages[R] = {"noise": [np.random.default_rng(1).bytes(size)], "zeros": [bytes(size)],
+                   "bad checksums": bad_checksums(messages[R])}[damage]
+    out = tmp_path / "out.json"
+    assert cli.main(["licks", str(raw_run(tmp_path / "run", messages)), str(out)]) == cli.LICKS_UNREADABLE
+    record = json.loads(out.read_text(encoding="utf-8"))
+    assert not record["passed"] and record["unread"] == {L: 0, R: 1}
+    assert [p["rule"] for p in record["pairs"]] == ["unreadable"] * 2
+    assert f"{R} has 1 lick file of at least one message's length with no readable LickState" in record["pairs"][0]["why"]
+
+
+def test_one_whole_message_s_bytes_is_where_a_file_counts_as_unread(tmp_path):
+    for k, data in enumerate([b"", bytes(lc.WIDTH - 1), bytes(lc.WIDTH)]):
+        (tmp_path / f"LicketySplit-Left_32_{k}.bin").write_bytes(data)
+    assert [lc.read_contacts([p]).unread for p in sorted(tmp_path.glob("*.bin"))] == [0, 0, 1]
+
+
+def test_a_detector_with_one_contact_is_readable(tmp_path):
+    # 18 real files hold just 2 events, one contact on and off (recount, 26 Dec 2026)
+    messages = two_spouts_messages()
+    messages[R] = [message(1000.0, 1), message(1000.03, 0)]
+    out = tmp_path / "out.json"
+    assert cli.main(["licks", str(raw_run(tmp_path / "run", messages)), str(out)]) == cli.LICKS_CLEAN
+    assert json.loads(out.read_text(encoding="utf-8"))["unread"] == {L: 0, R: 0}
+
+
+def test_a_file_cut_at_a_disk_block_loses_only_its_last_message(tmp_path):
+    # 38 real files end at a multiple of 4,096 bytes, mid-message (recount, 26 Dec 2026)
+    messages = two_spouts_messages()
+    data = b"".join(messages[L])
+    assert len(data) > 4096 and 4096 % lc.WIDTH
+    messages[L] = [data[:4096]]
+    detectors = lc.experiment_detectors(raw_run(tmp_path, messages))
+    assert detectors[L].unread == 0 and detectors[L].dropped == 0
+    assert len(lc.harp_events(data[:4096])) == 4096 // lc.WIDTH
+    assert all(rule is None for *_, rule in verdicts(detectors))

@@ -36,6 +36,8 @@ def main(argv: list[str] | None = None) -> int:
     a = p.parse_args(argv)
     if a.cmd == "judge" and (a.only is None) != (a.previous is None):
         p.error("--only and --previous go together")
+    if a.cmd == "licks" and not a.experiment.is_dir():
+        p.error(f"no experiment folder {a.experiment}")  # exit 2, never 3, a rig with one detector
     if a.cmd == "plan":
         for d in plan.plan(rig.load(a.rig_yml)):
             print(d.name)
@@ -77,7 +79,7 @@ LICKS_CLEAN, LICKS_TOO_FEW, LICKS_UNREADABLE, LICKS_BRIDGE = 0, 3, 4, 5
 def licks(experiment: Path, out: Path, thresholds: Path) -> int:
     """The run's lick crosstalk record (lick_crosstalk.record) at `out`: exit 0 clean; 5 a bridge found (a pair failed
     by count, share or ties); 4 not judged, a pair `unreadable` and none a bridge; 3 fewer than two detectors' lick
-    files in the folder (nothing written)."""
+    files in the folder (nothing written). main refuses a missing folder first, as a usage error (2)."""
     limits = (yaml.safe_load(Path(thresholds).read_text(encoding="utf-8")) or {})["lickCrosstalk"]
     detectors = lick_crosstalk.experiment_detectors(experiment)
     if len(detectors) < 2:

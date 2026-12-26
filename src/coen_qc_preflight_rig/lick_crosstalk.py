@@ -6,9 +6,9 @@ the Harp clock. A bridge between the two spouts' sense lines (water, or a wire) 
 detector high too: B's onsets then start inside A's contacts, a fraction of a millisecond to some 15 ms after A's
 onset, and only one way (BLUE-OPTO-2 from 16 Dec 2026: right onsets inside left contacts, never the reverse, on
 unchanged code and registers). A mouse licking both spouts in quick succession does neither: its tongue reaches the
-second spout tens of milliseconds later at the soonest, and what few onsets fall close come both ways. A bridge can
-also drive both detectors at once: the two boards stamp the onsets within a tick or two of 32 us, in either order, so
-they have no direction.
+second spout tens of milliseconds later at the soonest, and what few onsets fall close come both ways. A bridge could
+also drive both detectors at once (so far seen only in simulation): the two boards would stamp the onsets within a tick
+or two of 32 us, in either order, so they have no direction.
 
 So for each ordered pair (A, B), B's onsets `coupled` to A are those starting after A's last onset, by at most
 `windowMs`, and, where A's offsets are known, while A is still in contact; `reverse` counts the same the other way.
@@ -17,11 +17,14 @@ Onsets of both at most TIE_TICKS (2, 64 us) apart are `ties`, in neither. A pair
 least `minShareCoupled` and `minShare` of B's onsets (a detector that barely fires but almost only inside the other's
 contacts, as a single-spout mouse's right one); and either way by rule `ties`, `ties` at least `minTies` and at least
 `minTieRatio` times `near`, the onsets 3 to NEAR_TICKS apart (a mouse touching both spouts almost at once spreads its
-onsets over several ticks, a bridge keeps them within two) (config/thresholds.yml `lickCrosstalk`, chosen from 483
-runs on the four domes, 20 Nov to 23 Dec 2026, and simulation, as its comment says, with what it cannot catch). Onsets alone (an experiment
-summary's licks) are judged by the window alone. A pair with more than `maxDropped` of either detector's events out of
-time order (in_time_order: a board's clock that stepped back mid-file) fails by rule `unreadable`, no bridge: the
-dropped events leave its counts unjudgeable.
+onsets over several ticks; the rule guards a bridge driving both detectors at once, seen only in simulation: in the
+recount of 941 real two-detector runs, 28 May to 23 Dec 2026, no bridged onset came within 2 ticks of the other's, the
+17 real bridges failing by count or share, a fast bridge's onsets falling 3 to 10 ticks apart) (config/thresholds.yml
+`lickCrosstalk`, chosen from 483 runs on the four domes, 20 Nov to 23 Dec 2026, and simulation, and recounted on the
+941 runs, as its comment says, with what it cannot catch). Onsets alone (an experiment summary's licks) are judged by
+the window alone. A pair fails by rule `unreadable`, no bridge, when either detector has more than `maxDropped` events
+out of time order (in_time_order: a board's clock that stepped back mid-file), or a file of at least one message's
+bytes (WIDTH) that yields no event (noise, zeros or every checksum bad): its counts cannot be judged.
 """
 
 from bisect import bisect_right
@@ -38,9 +41,11 @@ TICK_S = 32e-6  # the Harp clock's tick
 # two-spout mouse's (GREEN-DOME-1, 23 Nov 2026, tests/fixtures).
 TIE_TICKS = 2
 TIE_S = (TIE_TICKS + 0.5) * TICK_S
-# Onsets of both 3 to NEAR_TICKS apart are `near`, the band ties are weighed against: a bridge's onsets sit at 0 to
-# TIE_TICKS, while a mouse touching both spouts almost at once spreads its onsets over several ticks (GREEN-DOME-1's
-# fixture: 1 tie, 5 near, at 2, 3, 3, 3, 4 and 5 ticks), and chance fills the near band 16/5 times as fast as the ties.
+# Onsets of both 3 to NEAR_TICKS apart are `near`, the band ties are weighed against: a simultaneous-drive bridge's
+# onsets would sit at 0 to TIE_TICKS (simulation; BLUE-OPTO-2's real bridge came 7 ticks at the closest, and when fast
+# filled this band instead, its count rule catching it), while a mouse touching both spouts almost at once spreads its
+# onsets over several ticks (GREEN-DOME-1's fixture: 1 tie, 5 near, at 2, 3, 3, 3, 4 and 5 ticks), and chance fills the
+# near band 16/5 times as fast as the ties.
 NEAR_TICKS = 10
 NEAR_S = (NEAR_TICKS + 0.5) * TICK_S
 
@@ -49,11 +54,13 @@ NEAR_S = (NEAR_TICKS + 0.5) * TICK_S
 class Contacts:
     """One detector's contacts: onset times, seconds on the Harp clock, sorted; off the matching offsets (the same
     length; a contact still on at the end has none and ends at infinity), None when only onsets are known; dropped the
-    events read but left out as out of time order (in_time_order)."""
+    events read but left out as out of time order (in_time_order); unread the files of at least WIDTH bytes that yielded
+    no event."""
 
     on: np.ndarray
     off: np.ndarray | None = None
     dropped: int = 0
+    unread: int = 0
 
 
 def harp_events(data: bytes, address: int = REGISTER) -> list[tuple[float, int]]:
@@ -121,11 +128,18 @@ def contacts(events: list[tuple[float, int]]) -> Contacts:
 
 def read_contacts(paths: list[Path]) -> Contacts:
     """One detector's contacts from its register-32 files, read in name order (their `<DateTime>`), events out of time
-    order dropped (in_time_order) and counted."""
-    events = [e for p in sorted(paths, key=lambda p: p.name) for e in harp_events(Path(p).read_bytes())]
+    order dropped (in_time_order) and counted, and the files counted that hold at least one whole message's bytes but
+    yield no event. Only none counts: a real single-contact detector writes 2 events, and a run that stops mid-block
+    loses only its cut-off last message (the recount of 26 Dec 2026: 18 files of 2 events, 38 cut at 4,096 bytes)."""
+    events, unread = [], 0
+    for p in sorted(paths, key=lambda p: p.name):
+        data = Path(p).read_bytes()
+        found = harp_events(data)
+        unread += len(data) >= WIDTH and not found
+        events += found
     kept = in_time_order(events)
     found = contacts(kept)
-    return Contacts(found.on, found.off, len(events) - len(kept))
+    return Contacts(found.on, found.off, len(events) - len(kept), unread)
 
 
 def gaps(a_on: np.ndarray, b_on: np.ndarray) -> np.ndarray:
@@ -179,7 +193,8 @@ def pair(a_name: str, a: Contacts, b_name: str, b: Contacts, limits: dict) -> di
     coupled to B), `ties` (onsets of both at most TIE_TICKS apart), `near` (3 to NEAR_TICKS apart), `medianLatencyMs`
     (null with none coupled), `rule` (`unreadable`, `count`, `share`, `ties` or null: the rule it failed by, in that
     order), `ok` and `why`. `unreadable` is no bridge: more than `maxDropped` of A's or B's events out of time order, a
-    board's clock that stepped back mid-file, whose dropped events leave the counts unjudgeable."""
+    board's clock that stepped back mid-file, or a file of A's or B's that yields no event, either leaving the counts
+    unjudgeable."""
     window = limits["windowMs"] / 1000
     lags = coupled_latencies(a, b.on, window)
     reverse = len(coupled_latencies(b, a.on, window))
@@ -189,7 +204,8 @@ def pair(a_name: str, a: Contacts, b_name: str, b: Contacts, limits: dict) -> di
              "near": close, "medianLatencyMs": round(float(np.median(lags)) * 1000, 2) if coupled else None}
     one_way = coupled >= limits["minRatio"] * (reverse + 1)
     backwards = [(name, c.dropped) for name, c in ((a_name, a), (b_name, b)) if c.dropped > limits["maxDropped"]]
-    if backwards:
+    unread = [(name, c.unread) for name, c in ((a_name, a), (b_name, b)) if c.unread]
+    if backwards or unread:
         entry["rule"] = "unreadable"
     elif one_way and coupled >= limits["minCoupled"]:
         entry["rule"] = "count"
@@ -202,10 +218,13 @@ def pair(a_name: str, a: Contacts, b_name: str, b: Contacts, limits: dict) -> di
     entry["ok"] = entry["rule"] is None
     if entry["ok"]:
         entry["why"] = ""
-    elif backwards:
+    elif entry["rule"] == "unreadable":
         entry["why"] = "; ".join(
-            f"{name}'s file's times ran backwards: {n} events out of time order were dropped, more than maxDropped "
-            f"({limits['maxDropped']}), so its contacts cannot be judged; not a bridge" for name, n in backwards)
+            [f"{name}'s file's times ran backwards: {n} events out of time order were dropped, more than maxDropped "
+             f"({limits['maxDropped']}), so its contacts cannot be judged; not a bridge" for name, n in backwards] +
+            [f"{name} has {n} lick file{'s' * (n > 1)} of at least one message's length with no readable LickState "
+             f"message (noise, zeros or bad checksums), so its contacts cannot be judged; not a bridge"
+             for name, n in unread])
     elif entry["rule"] == "ties":
         entry["why"] = (
             f"{tied} of {b_name}'s {len(b.on)} onsets started within {TIE_TICKS * TICK_S * 1e6:g} us of a {a_name} onset "
@@ -227,12 +246,13 @@ def judge(detectors: dict[str, Contacts], limits: dict) -> list[dict]:
 
 def record(experiment: Path, detectors: dict[str, Contacts], limits: dict) -> dict:
     """A run's verdict: `version` 1, `experiment` (its folder's name), `passed`, `limits` as judged, `dropped` (each
-    detector's events left out as out of time order; over `maxDropped` its pairs are `unreadable`) and `pairs`
-    (judge's)."""
+    detector's events left out as out of time order; over `maxDropped` its pairs are `unreadable`), `unread` (each
+    detector's files that yielded no event; any makes its pairs `unreadable`) and `pairs` (judge's)."""
     pairs = judge(detectors, limits)
-    dropped = {name: detectors[name].dropped for name in sorted(detectors)}
+    names = sorted(detectors)
     return {"version": 1, "experiment": Path(experiment).name, "passed": all(p["ok"] for p in pairs),
-            "limits": dict(limits), "dropped": dropped, "pairs": pairs}
+            "limits": dict(limits), "dropped": {n: detectors[n].dropped for n in names},
+            "unread": {n: detectors[n].unread for n in names}, "pairs": pairs}
 
 
 def experiment_detectors(experiment: Path) -> dict[str, Contacts]:
