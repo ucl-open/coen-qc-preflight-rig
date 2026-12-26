@@ -54,8 +54,9 @@ licketySplit: { minMessages: 1 }
 # in 256 resyncs): 4000 files damaged in 1 to 5 places dropped 0 (3979), 1 (20) or 2 (1). A board's clock stepping back
 # mid-file drops every event on the shorter side of the step (10 s back 10%, 50% and 90% into the bridged fixture's 300
 # events: 10, 22 and 30 dropped; at 22 its coupled fell from 146 to 63). The recount's 2,592 real files dropped none. A
-# file of at least one message's bytes (13) that yields no event (noise, zeros, every checksum bad) also fails its pairs
-# as unreadable; only none, since 18 real files hold just 2 events and 38 cut at 4,096 bytes lose only their last,
+# file of at least one message's bytes (13) with no Harp message of any type passing its checksum (noise, zeros, every
+# checksum bad; a never-touched spout's file of only a read or write reply is readable, no contacts) also fails its
+# pairs as unreadable; only none, since 18 real files hold just 2 events and 38 cut at 4,096 bytes lose only their last,
 # partial message. A file damaged in part (a zeroed second half) is judged on what it yields.
 lickCrosstalk: { windowMs: 20, minCoupled: 20, minRatio: 4, minShareCoupled: 4, minShare: 0.8, minTies: 8, minTieRatio: 2,
                  maxDropped: 5 }

@@ -24,7 +24,8 @@ recount of 941 real two-detector runs, 28 May to 23 Dec 2026, no bridged onset c
 941 runs, as its comment says, with what it cannot catch). Onsets alone (an experiment summary's licks) are judged by
 the window alone. A pair fails by rule `unreadable`, no bridge, when either detector has more than `maxDropped` events
 out of time order (in_time_order: a board's clock that stepped back mid-file), or a file of at least one message's
-bytes (WIDTH) that yields no event (noise, zeros or every checksum bad): its counts cannot be judged.
+bytes (WIDTH) with no Harp message of any type passing its checksum (noise, zeros or every checksum bad): its counts
+cannot be judged.
 """
 
 from bisect import bisect_right
@@ -34,7 +35,7 @@ from pathlib import Path
 import numpy as np
 
 REGISTER = 32  # LickState
-EVENT, U8_TIMESTAMPED, WIDTH = 3, 0x11, 13
+READ, WRITE, EVENT, ERROR, U8_TIMESTAMPED, WIDTH = 1, 2, 3, 0x08, 0x11, 13
 TICK_S = 32e-6  # the Harp clock's tick
 # Onsets of both detectors at most TIE_TICKS apart are a tie: two boards stamp one instant up to a tick or so apart, in
 # either order. Compared at half a tick over, so float tick times land on the right side; 3 ticks (96 us) is a real
@@ -54,8 +55,8 @@ NEAR_S = (NEAR_TICKS + 0.5) * TICK_S
 class Contacts:
     """One detector's contacts: onset times, seconds on the Harp clock, sorted; off the matching offsets (the same
     length; a contact still on at the end has none and ends at infinity), None when only onsets are known; dropped the
-    events read but left out as out of time order (in_time_order); unread the files of at least WIDTH bytes that yielded
-    no event."""
+    events read but left out as out of time order (in_time_order); unread the files of at least WIDTH bytes with no
+    message of any type (any_message)."""
 
     on: np.ndarray
     off: np.ndarray | None = None
@@ -84,6 +85,19 @@ def harp_events(data: bytes, address: int = REGISTER) -> list[tuple[float, int]]
             if i == -1:
                 break
     return out
+
+
+def any_message(data: bytes, address: int = REGISTER) -> bool:
+    """Whether a Harp dump holds a whole message of any type (read, write or event, or an error reply) to `address`
+    passing its checksum: type, the length of the rest (at least address, port, payload type and checksum), address,
+    port 255 (the device), ..., checksum. A never-licked spout's file may hold only a read or write reply, no event;
+    noise passes this at about 1 offset in 700 million. Called only for a file that yielded no event."""
+    for i in range(len(data) - 5):
+        end = i + 2 + data[i + 1]
+        if (data[i] & ~ERROR in (READ, WRITE, EVENT) and data[i + 1] >= 4 and data[i + 2] == address
+                and data[i + 3] == 255 and end <= len(data) and sum(data[i:end - 1]) & 0xFF == data[end - 1]):
+            return True
+    return False
 
 
 def in_time_order(events: list[tuple[float, int]]) -> list[tuple[float, int]]:
@@ -129,13 +143,15 @@ def contacts(events: list[tuple[float, int]]) -> Contacts:
 def read_contacts(paths: list[Path]) -> Contacts:
     """One detector's contacts from its register-32 files, read in name order (their `<DateTime>`), events out of time
     order dropped (in_time_order) and counted, and the files counted that hold at least one whole message's bytes but
-    yield no event. Only none counts: a real single-contact detector writes 2 events, and a run that stops mid-block
-    loses only its cut-off last message (the recount of 26 Dec 2026: 18 files of 2 events, 38 cut at 4,096 bytes)."""
+    no message of any type passing its checksum (any_message; a file of only a read or write reply is a spout never
+    touched, no contacts). Only none counts: a real single-contact detector writes 2 events, and a run that stops
+    mid-block loses only its cut-off last message (the recount of 26 Dec 2026: 18 files of 2 events, 38 cut at 4,096
+    bytes)."""
     events, unread = [], 0
     for p in sorted(paths, key=lambda p: p.name):
         data = Path(p).read_bytes()
         found = harp_events(data)
-        unread += len(data) >= WIDTH and not found
+        unread += len(data) >= WIDTH and not found and not any_message(data)
         events += found
     kept = in_time_order(events)
     found = contacts(kept)
@@ -201,8 +217,8 @@ def pair(a_name: str, a: Contacts, b_name: str, b: Contacts, limits: dict) -> di
     coupled to B), `ties` (onsets of both at most TIE_TICKS apart), `near` (3 to NEAR_TICKS apart), `medianLatencyMs`
     (null with none coupled), `rule` (`unreadable`, `count`, `share`, `ties` or null: the rule it failed by, in that
     order), `ok` and `why`. `unreadable` is no bridge: more than `maxDropped` of A's or B's events out of time order, a
-    board's clock that stepped back mid-file, or a file of A's or B's that yields no event, either leaving the counts
-    unjudgeable."""
+    board's clock that stepped back mid-file, or a file of A's or B's with no message of any type, either leaving the
+    counts unjudgeable."""
     window = limits["windowMs"] / 1000
     lags = coupled_latencies(a, b.on, window)
     reverse = len(coupled_latencies(b, a.on, window))
@@ -230,7 +246,7 @@ def pair(a_name: str, a: Contacts, b_name: str, b: Contacts, limits: dict) -> di
         entry["why"] = "; ".join(
             [f"{name}'s file's times ran backwards: {n} events out of time order were dropped, more than maxDropped "
              f"({limits['maxDropped']}), so its contacts cannot be judged; not a bridge" for name, n in backwards] +
-            [f"{name} has {n} lick file{'s' * (n > 1)} of at least one message's length with no readable LickState "
+            [f"{name} has {n} lick file{'s' * (n > 1)} of at least one message's length with no readable Harp "
              f"message (noise, zeros or bad checksums), so its contacts cannot be judged; not a bridge"
              for name, n in unread])
     elif entry["rule"] == "ties":
@@ -255,7 +271,7 @@ def judge(detectors: dict[str, Contacts], limits: dict) -> list[dict]:
 def record(experiment: Path, detectors: dict[str, Contacts], limits: dict) -> dict:
     """A run's verdict: `version` 1, `experiment` (its folder's name), `passed`, `limits` as judged, `dropped` (each
     detector's events left out as out of time order; over `maxDropped` its pairs are `unreadable`), `unread` (each
-    detector's files that yielded no event; any makes its pairs `unreadable`) and `pairs` (judge's)."""
+    detector's files with no message of any type; any makes its pairs `unreadable`) and `pairs` (judge's)."""
     pairs = judge(detectors, limits)
     names = sorted(detectors)
     return {"version": 1, "experiment": Path(experiment).name, "passed": all(p["ok"] for p in pairs),
