@@ -65,7 +65,8 @@ def test_a_left_touch_that_registers_on_the_right_fails_the_right_as_bridged(tmp
     why, found = got["LicketySplit-Right"]
     assert found == {"touches": 5, "linked": 5, "linkedFrom": "LicketySplit-Left", "linkedMedianMs": round(lag_ms, 2)}
     assert why == (f"5 of its 10 contacts came with a touch on LicketySplit-Left's spout (median {round(lag_ms, 2):g} ms "
-                   "after it): water or a wire bridges the spouts; dry both spouts, then Retest")
+                   "after it): water or a wire bridges the spouts, or both were touched at once; dry both spouts, "
+                   "then Retest, touching one at a time")
     assert got["LicketySplit-Left"][0] == "", "the left is touched, and drives the other"
 
 

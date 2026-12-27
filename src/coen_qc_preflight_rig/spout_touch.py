@@ -6,9 +6,10 @@ each check of the lick detectors the person at the rig touches each spout in tur
 the workflow writes every LickState event of every detector for 15 s (src\\dome.bonsai and src\\arena.bonsai
 SpoutTouches, Preflight.cs WriteLickTouches) as the check's LickTouches.csv, `device,harpTime,value`. A detector's onset
 is linked to another detector when it is tied to one of the other's (lick_crosstalk.tied: within TIE_TICKS, 64 us), or
-is coupled to the other's contact (lick_crosstalk.coupled_mask: within lickCrosstalk's windowMs after its onset, while it lasts): a person touching
-one spout at a time does neither. More than `maxLinked` linked onsets fail the detector as bridged; its other onsets are
-its own touches, `minTouches` or more needed, or the spout was not touched or its detector reads no contact.
+is coupled to the other's contact (lick_crosstalk.coupled_mask: within lickCrosstalk's windowMs after its onset,
+while it lasts): a person touching one spout at a time does neither, but a finger on both at once looks the same. More
+than `maxLinked` linked onsets fail the detector as bridged; its other onsets are its own touches, `minTouches` or more
+needed, or the spout was not touched or its detector reads no contact.
 """
 
 import csv
@@ -64,7 +65,8 @@ def verdict(name: str, detectors: list[str], found: dict[str, Contacts] | None, 
     if n_linked > limits["maxLinked"]:
         after = f" (median {median:g} ms after it)" if median is not None else f" (within {TIE_TICKS * TICK_S * 1e6:g} us)"
         return (f"{n_linked} of its {len(own.on)} contacts came with a touch on {source}'s spout{after}: water or a wire "
-                f"bridges the spouts; dry both spouts, then Retest", out)
+                f"bridges the spouts, or both were touched at once; dry both spouts, then Retest, touching one at a "
+                f"time", out)
     if touches < limits["minTouches"]:
         said = f"{touches} touch{'' if touches == 1 else 'es'}"
         return (f"{said} registered, {limits['minTouches']} needed: touch this spout 5 times while the check runs, then "
