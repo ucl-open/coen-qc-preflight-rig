@@ -358,7 +358,36 @@ def test_the_projector_s_timing_is_the_check_s_projectortiming_csv():
     seconds = float(inner[writer].find(W + "Combinator").findtext(P1 + "RecordSeconds"))
     assert sum(got.values()) / 240 + 0.2 < seconds <= 10
 
-PART_KINDS = {"dome.bonsai": "microphone,speakerArray,projector", "bbox.bonsai": "", "arena.bonsai": "ledArena"}
+PART_KINDS = {"dome.bonsai": "licketySplit,microphone,speakerArray,projector", "bbox.bonsai": "",
+              "arena.bonsai": "licketySplit,ledArena"}
+
+
+@pytest.mark.parametrize("name", ["dome.bonsai", "arena.bonsai"])
+def test_each_check_of_the_lick_detectors_writes_the_spouts_touches_for_the_water_bridge_check(name):
+    # 23 Dec 2026 (BLUE-OPTO-2's bridge): at each check of a lick detector, while the person touches each spout, both
+    # detectors' messages from the check's start go into WriteLickTouches, which writes the check's LickTouches.csv, the
+    # file spout_touch judges, whole at its end; its end is PartDone's. Both two-spout rig lists name the detectors so.
+    from coen_qc_preflight_rig import spout_touch
+
+    wf = lint.Workflow(ROOT, name)
+    kind, inner, inner_edges = _part(wf, "SpoutTouches", "Touches")
+    assert kind == "licketySplit"
+    names = [n.findtext(W + "Name") for n in inner]
+    (writer,) = [i for i, n in enumerate(inner) if _combinator(n) == "p1:WriteLickTouches"]
+    feeds = {label: a for a, b, label in inner_edges if b == writer}
+    assert (names[feeds["Source1"]], names[feeds["Source2"]]) == ("LicketySplit-Left.Data", "LicketySplit-Right.Data")
+    settings = {c.tag.split("}")[1]: c.text for c in inner[writer].find(W + "Combinator")}
+    assert (settings["LeftName"], settings["RightName"]) == ("LicketySplit-Left", "LicketySplit-Right")
+    assert 10 <= float(settings["RecordSeconds"]) < 60, "time to touch both spouts, inside the check's 60 s part deadline"
+    (path,) = [a for a, b, label in inner_edges if b == feeds["Source3"]]
+    assert inner[path].get(XSI) == "Format" and inner[path].findtext(W + "Format") == "{0}" + spout_touch.FILE
+    assert inner[path].findtext(W + "Selector") == "Folder" and names[[a for a, b, _ in inner_edges if b == path][0]] == names[1]
+    (done,) = [i for i, n in enumerate(inner) if _combinator(n) == "dev:PartDone"]
+    assert {label: a for a, b, label in inner_edges if b == done}["Source1"] == writer, "done once the file is written"
+    cs = (ROOT / "src" / "TaskLogic" / "Preflight.cs").read_text(encoding="utf-8")
+    assert f'public const string Header = "{",".join(spout_touch.COLUMNS)}";' in cs
+    top = [e.findtext(W + "Name") or e.get("Path") or e.get(XSI) for e in wf.root.find(W + "Workflow").find(W + "Nodes")]
+    assert top[-2:] == ["SpoutTouches", "LiveView"]
 
 
 def test_the_led_arena_s_tiles_are_the_check_s_led_arena_main_csv():
@@ -411,7 +440,7 @@ def test_the_led_arena_s_tiles_are_the_check_s_led_arena_main_csv():
     assert f'const string Header = "{",".join(led_arena.COLUMNS)}";' in cs
     assert 'Path.Combine(check.Folder, arena + ".csv")' in cs and led_arena.path(Path("C:/c/20261216-120000"), "LedArena-Main").name == "LedArena-Main.csv"
     top = [e.findtext(W + "Name") or e.get("Path") for e in wf.root.find(W + "Workflow").find(W + "Nodes")]
-    assert top.index("LedArenaTiles") == top.index("CoenRigs.Blocks:ArenaHardwareTaps.bonsai") + 1 == len(top) - 2  # before LiveView
+    assert top.index("LedArenaTiles") == top.index("CoenRigs.Blocks:ArenaHardwareTaps.bonsai") + 1 < top.index("LiveView")
 
 
 @pytest.mark.parametrize("name", KINDS)

@@ -11,7 +11,7 @@
                  xmlns:dsp="clr-namespace:Bonsai.Dsp;assembly=Bonsai.Dsp"
                  xmlns:scr="clr-namespace:Bonsai.Scripting.Expressions;assembly=Bonsai.Scripting.Expressions"
                  xmlns="https://bonsai-rx.org/2018/workflow">
-  <Description>The domes' preflight, run from app-rig-control's Preflight page and card as the test mouse: the domes' rig list (CoenRigs.Blocks DomeHardware) opens and readies every device as a task does, no experiment folder (NoExperimentFolder), and the lab's check (CoenRigs.Devices PreflightChecks) counts each rig.yml device from its piece's data (the rig list's taps, CoenRigs.Blocks DomeHardwareTaps). The session stays at Ready: every check is the controller's Check command (PreflightChecks, with no Go), each in its own folder under ChecksFolder, its counted devices counted for TaskPath's countSeconds (config\task-dome.yml) and this workflow's parts (PartKinds microphone,speakerArray,projector) awaited, each run again at every check that names a device of its kind (CheckStarted, ChecksOfKind) and reporting its end on CheckPartDone (PartDone) once its file is closed. A device that fails as it opens stops the preflight naming it, as it stops a task. Pulse and Reset on BehaviorBoard-Main are the board's ManualPulses piece; the spouts move by the lick spout stage's own commands. At a check of SpeakerArray each rig.yml speaker plays one burst in its own time slot (SpeakerTest) and the microphone's recording of them is written as the check's SpeakerArray.wav (SpeakerRecording), so the judge hears which speakers sounded, with no question asked; at a check of the microphone its first 2 s are written as the check's Microphone-UltraMic.wav (MicrophoneBurst). At a check of Projector lib-coen-rigs' sync square (SyncSquare) is white or black on each frame in a known pattern, and the lib's frame rows and each photodiode event are written as the check's ProjectorTiming.csv with Harp time for the judge to read back (ProjectorTiming): the photodiode seeing the square is what shows the picture reaches the screen, with no question asked (Pip, 13 Dec 2026). A white field over the whole projector view (WhiteField), drawn from Start under the lib's square (Layer 450), lights the dome so the photodiode reads the square against a white surround, as the check was measured; every check turns it on. The dome's own commands drive a device by hand (DomePreflight, declared here: DeclareControls): SyncSquare white|black, WhiteField on|off and PlaySpeakers with rig.yml's speaker names (empty for every speaker), each dropped with a stderr line while a check runs (UnlessChecking); nothing by hand is recorded or judged. A rig.yml Zapit camera (camera: zapit:, named by zapit.camera) is opened alone by CoenRigs.Zapit ZapitCameraView, which taps it for the check as Camera-Zapit. coen_qc_preflight_rig.judge applies the thresholds.</Description>
+  <Description>The domes' preflight, run from app-rig-control's Preflight page and card as the test mouse: the domes' rig list (CoenRigs.Blocks DomeHardware) opens and readies every device as a task does, no experiment folder (NoExperimentFolder), and the lab's check (CoenRigs.Devices PreflightChecks) counts each rig.yml device from its piece's data (the rig list's taps, CoenRigs.Blocks DomeHardwareTaps). The session stays at Ready: every check is the controller's Check command (PreflightChecks, with no Go), each in its own folder under ChecksFolder, its counted devices counted for TaskPath's countSeconds (config\task-dome.yml) and this workflow's parts (PartKinds licketySplit,microphone,speakerArray,projector) awaited, each run again at every check that names a device of its kind (CheckStarted, ChecksOfKind) and reporting its end on CheckPartDone (PartDone) once its file is closed. A device that fails as it opens stops the preflight naming it, as it stops a task. Pulse and Reset on BehaviorBoard-Main are the board's ManualPulses piece; the spouts move by the lick spout stage's own commands. At a check of SpeakerArray each rig.yml speaker plays one burst in its own time slot (SpeakerTest) and the microphone's recording of them is written as the check's SpeakerArray.wav (SpeakerRecording), so the judge hears which speakers sounded, with no question asked; at a check of the microphone its first 2 s are written as the check's Microphone-UltraMic.wav (MicrophoneBurst). At a check of Projector lib-coen-rigs' sync square (SyncSquare) is white or black on each frame in a known pattern, and the lib's frame rows and each photodiode event are written as the check's ProjectorTiming.csv with Harp time for the judge to read back (ProjectorTiming): the photodiode seeing the square is what shows the picture reaches the screen, with no question asked (Pip, 13 Dec 2026). At a check of a lick detector every LickState event of both detectors is written for 15 s as the check's LickTouches.csv while the person at the rig touches each spout in turn (SpoutTouches), so the judge sees a touch on one spout register on the other: the water bridge check, the one thing the check asks of a person. A white field over the whole projector view (WhiteField), drawn from Start under the lib's square (Layer 450), lights the dome so the photodiode reads the square against a white surround, as the check was measured; every check turns it on. The dome's own commands drive a device by hand (DomePreflight, declared here: DeclareControls): SyncSquare white|black, WhiteField on|off and PlaySpeakers with rig.yml's speaker names (empty for every speaker), each dropped with a stderr line while a check runs (UnlessChecking); nothing by hand is recorded or judged. A rig.yml Zapit camera (camera: zapit:, named by zapit.camera) is opened alone by CoenRigs.Zapit ZapitCameraView, which taps it for the check as Camera-Zapit. coen_qc_preflight_rig.judge applies the thresholds.</Description>
   <Workflow>
     <Nodes>
       <Expression xsi:type="ExternalizedMapping">
@@ -89,7 +89,7 @@
       <Expression xsi:type="IncludeWorkflow" Path="CoenRigs.Devices:PreflightChecks.bonsai">
         <ChecksFolder>preflight\checks</ChecksFolder>
         <TaskPath>..\config\task-dome.yml</TaskPath>
-        <PartKinds>microphone,speakerArray,projector</PartKinds>
+        <PartKinds>licketySplit,microphone,speakerArray,projector</PartKinds>
       </Expression>
       <Expression xsi:type="Combinator">
         <Description>The dome's own commands, for driving a device by hand from app-rig-control's Preflight page (plan v9 Stage B, Pip, 14 Dec 2026): SyncSquare (ProjectorTiming), WhiteField (WhiteField) and PlaySpeakers (SpeakerTest). Each is dropped with a stderr line while a check runs (UnlessChecking), so nothing by hand changes what a check measures. The box has none.</Description>
@@ -772,6 +772,91 @@
             <Edge From="11" To="12" Label="Source2" />
             <Edge From="12" To="13" Label="Source1" />
             <Edge From="13" To="14" Label="Source1" />
+          </Edges>
+        </Workflow>
+      </Expression>
+      <Expression xsi:type="GroupWorkflow">
+        <Name>SpoutTouches</Name>
+        <Description>The water bridge check (23 Dec 2026, BLUE-OPTO-2: water bridging the spouts made a left contact register on the right detector too), for the judge (coen_qc_preflight_rig.spout_touch), at each check of a lick detector (CheckStarted, ChecksOfKind licketySplit): from the check's start, while the person at the rig touches each spout in turn (the Preflight page says so; the one thing the check asks of a person, as a bridge sends nothing without a contact), every LickState event of LicketySplit-Left.Data and LicketySplit-Right.Data for 15 s (WriteLickTouches) written whole into the check's folder as LickTouches.csv (device,harpTime,value), then PartDone into CheckPartDone. A touch on one spout that also registers on the other fails that detector as bridged; a spout not touched fails as untouched.</Description>
+        <Workflow>
+          <Nodes>
+            <Expression xsi:type="SubscribeSubject">
+              <Name>CheckStarted</Name>
+            </Expression>
+            <Expression xsi:type="Combinator">
+              <Combinator xsi:type="dev:ChecksOfKind">
+                <dev:Kind>licketySplit</dev:Kind>
+              </Combinator>
+            </Expression>
+            <Expression xsi:type="rx:SelectMany">
+              <Name>Touches</Name>
+              <Description>One check's touches into the check's LickTouches.csv, then the part's end.</Description>
+              <Workflow>
+                <Nodes>
+                  <Expression xsi:type="WorkflowInput">
+                    <Name>Source1</Name>
+                  </Expression>
+                  <Expression xsi:type="rx:AsyncSubject">
+                    <Name>TouchCheck</Name>
+                  </Expression>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>TouchCheck</Name>
+                  </Expression>
+                  <Expression xsi:type="Format">
+                    <Format>{0}LickTouches.csv</Format>
+                    <Selector>Folder</Selector>
+                  </Expression>
+                  <Expression xsi:type="PropertyMapping">
+                    <PropertyMappings>
+                      <Property Name="FileName" Selector="it" />
+                    </PropertyMappings>
+                  </Expression>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>LicketySplit-Left.Data</Name>
+                  </Expression>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>LicketySplit-Right.Data</Name>
+                  </Expression>
+                  <Expression xsi:type="Combinator">
+                    <Combinator xsi:type="p1:WriteLickTouches">
+                      <p1:FileName />
+                      <p1:RecordSeconds>15</p1:RecordSeconds>
+                      <p1:LeftName>LicketySplit-Left</p1:LeftName>
+                      <p1:RightName>LicketySplit-Right</p1:RightName>
+                    </Combinator>
+                  </Expression>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>TouchCheck</Name>
+                  </Expression>
+                  <Expression xsi:type="Combinator">
+                    <Combinator xsi:type="dev:PartDone">
+                      <dev:Kind>licketySplit</dev:Kind>
+                      <dev:CloseSeconds>0</dev:CloseSeconds>
+                    </Combinator>
+                  </Expression>
+                  <Expression xsi:type="WorkflowOutput" />
+                </Nodes>
+                <Edges>
+                  <Edge From="0" To="1" Label="Source1" />
+                  <Edge From="2" To="3" Label="Source1" />
+                  <Edge From="3" To="4" Label="Source1" />
+                  <Edge From="5" To="7" Label="Source1" />
+                  <Edge From="6" To="7" Label="Source2" />
+                  <Edge From="4" To="7" Label="Source3" />
+                  <Edge From="7" To="9" Label="Source1" />
+                  <Edge From="8" To="9" Label="Source2" />
+                  <Edge From="9" To="10" Label="Source1" />
+                </Edges>
+              </Workflow>
+            </Expression>
+            <Expression xsi:type="MulticastSubject">
+              <Name>CheckPartDone</Name>
+            </Expression>
+          </Nodes>
+          <Edges>
+            <Edge From="0" To="1" Label="Source1" />
+            <Edge From="1" To="2" Label="Source1" />
+            <Edge From="2" To="3" Label="Source1" />
           </Edges>
         </Workflow>
       </Expression>

@@ -7,7 +7,7 @@
                  xmlns:orcl="clr-namespace:CoenRigs.Control;assembly=CoenRigs.Control"
                  xmlns:lv="clr-namespace:CoenRigs.LiveView;assembly=CoenRigs.LiveView"
                  xmlns="https://bonsai-rx.org/2018/workflow">
-  <Description>The open LED arena's preflight, run from app-rig-control's Preflight page and card as the test mouse: the arena's rig list (CoenRigs.Blocks ArenaHardware) opens and readies every device as an arena task does, no experiment folder (NoExperimentFolder), and the lab's check (CoenRigs.Devices PreflightChecks) counts each rig.yml device from its piece's data (the rig list's taps, CoenRigs.Blocks ArenaHardwareTaps). The session stays at Ready: every check is the controller's Check command (PreflightChecks, with no Go), each in its own folder under ChecksFolder, its counted devices counted for TaskPath's countSeconds (config\task-arena.yml) and this workflow's part (PartKinds ledArena) awaited, run again at every check that names the LED arena (CheckStarted, ChecksOfKind) and reporting its end on CheckPartDone (PartDone) once its file is closed. The LED arena (LedArena-Main) is no counted device: its Arduino sends only when commanded. A missing or silent arena stops the preflight at Start naming it (its Ready stage), and at a check of LedArena-Main each rig.yml tile is lit white in turn and what the overhead camera saw is written as the check's LedArena-Main.csv (LedArenaTiles), so the judge sees every tile light, with no question asked. A device that fails as it opens stops the preflight naming it, as it stops a task. Each Harp device's clock must agree with the timestamp generator's (HarpClockAgrees) before Ready. Pulse and Reset on BehaviorBoard-Main are the board's ManualPulses piece. coen_qc_preflight_rig.judge applies the thresholds.</Description>
+  <Description>The open LED arena's preflight, run from app-rig-control's Preflight page and card as the test mouse: the arena's rig list (CoenRigs.Blocks ArenaHardware) opens and readies every device as an arena task does, no experiment folder (NoExperimentFolder), and the lab's check (CoenRigs.Devices PreflightChecks) counts each rig.yml device from its piece's data (the rig list's taps, CoenRigs.Blocks ArenaHardwareTaps). The session stays at Ready: every check is the controller's Check command (PreflightChecks, with no Go), each in its own folder under ChecksFolder, its counted devices counted for TaskPath's countSeconds (config\task-arena.yml) and this workflow's parts (PartKinds licketySplit,ledArena) awaited, each run again at every check that names a device of its kind (CheckStarted, ChecksOfKind) and reporting its end on CheckPartDone (PartDone) once its file is closed. The LED arena (LedArena-Main) is no counted device: its Arduino sends only when commanded. A missing or silent arena stops the preflight at Start naming it (its Ready stage), and at a check of LedArena-Main each rig.yml tile is lit white in turn and what the overhead camera saw is written as the check's LedArena-Main.csv (LedArenaTiles), so the judge sees every tile light, with no question asked. At a check of a lick detector every LickState event of both detectors is written for 15 s as the check's LickTouches.csv while the person at the rig touches each spout in turn (SpoutTouches), so the judge sees a touch on one spout register on the other: the water bridge check, the one thing the check asks of a person. A device that fails as it opens stops the preflight naming it, as it stops a task. Each Harp device's clock must agree with the timestamp generator's (HarpClockAgrees) before Ready. Pulse and Reset on BehaviorBoard-Main are the board's ManualPulses piece. coen_qc_preflight_rig.judge applies the thresholds.</Description>
   <Workflow>
     <Nodes>
       <Expression xsi:type="ExternalizedMapping">
@@ -75,7 +75,7 @@
       <Expression xsi:type="IncludeWorkflow" Path="CoenRigs.Devices:PreflightChecks.bonsai">
         <ChecksFolder>preflight\checks</ChecksFolder>
         <TaskPath>..\config\task-arena.yml</TaskPath>
-        <PartKinds>ledArena</PartKinds>
+        <PartKinds>licketySplit,ledArena</PartKinds>
       </Expression>
       <Expression xsi:type="IncludeWorkflow" Path="CoenRigs.Blocks:ArenaHardwareTaps.bonsai" />
       <Expression xsi:type="GroupWorkflow">
@@ -141,6 +141,91 @@
                   <Edge From="4" To="6" Label="Source3" />
                   <Edge From="5" To="6" Label="Source4" />
                   <Edge From="6" To="7" Label="Source1" />
+                  <Edge From="7" To="9" Label="Source1" />
+                  <Edge From="8" To="9" Label="Source2" />
+                  <Edge From="9" To="10" Label="Source1" />
+                </Edges>
+              </Workflow>
+            </Expression>
+            <Expression xsi:type="MulticastSubject">
+              <Name>CheckPartDone</Name>
+            </Expression>
+          </Nodes>
+          <Edges>
+            <Edge From="0" To="1" Label="Source1" />
+            <Edge From="1" To="2" Label="Source1" />
+            <Edge From="2" To="3" Label="Source1" />
+          </Edges>
+        </Workflow>
+      </Expression>
+      <Expression xsi:type="GroupWorkflow">
+        <Name>SpoutTouches</Name>
+        <Description>The water bridge check (23 Dec 2026, BLUE-OPTO-2: water bridging the spouts made a left contact register on the right detector too), for the judge (coen_qc_preflight_rig.spout_touch), at each check of a lick detector (CheckStarted, ChecksOfKind licketySplit): from the check's start, while the person at the rig touches each spout in turn (the Preflight page says so; the one thing the check asks of a person, as a bridge sends nothing without a contact), every LickState event of LicketySplit-Left.Data and LicketySplit-Right.Data for 15 s (WriteLickTouches) written whole into the check's folder as LickTouches.csv (device,harpTime,value), then PartDone into CheckPartDone. A touch on one spout that also registers on the other fails that detector as bridged; a spout not touched fails as untouched.</Description>
+        <Workflow>
+          <Nodes>
+            <Expression xsi:type="SubscribeSubject">
+              <Name>CheckStarted</Name>
+            </Expression>
+            <Expression xsi:type="Combinator">
+              <Combinator xsi:type="dev:ChecksOfKind">
+                <dev:Kind>licketySplit</dev:Kind>
+              </Combinator>
+            </Expression>
+            <Expression xsi:type="rx:SelectMany">
+              <Name>Touches</Name>
+              <Description>One check's touches into the check's LickTouches.csv, then the part's end.</Description>
+              <Workflow>
+                <Nodes>
+                  <Expression xsi:type="WorkflowInput">
+                    <Name>Source1</Name>
+                  </Expression>
+                  <Expression xsi:type="rx:AsyncSubject">
+                    <Name>TouchCheck</Name>
+                  </Expression>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>TouchCheck</Name>
+                  </Expression>
+                  <Expression xsi:type="Format">
+                    <Format>{0}LickTouches.csv</Format>
+                    <Selector>Folder</Selector>
+                  </Expression>
+                  <Expression xsi:type="PropertyMapping">
+                    <PropertyMappings>
+                      <Property Name="FileName" Selector="it" />
+                    </PropertyMappings>
+                  </Expression>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>LicketySplit-Left.Data</Name>
+                  </Expression>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>LicketySplit-Right.Data</Name>
+                  </Expression>
+                  <Expression xsi:type="Combinator">
+                    <Combinator xsi:type="p1:WriteLickTouches">
+                      <p1:FileName />
+                      <p1:RecordSeconds>15</p1:RecordSeconds>
+                      <p1:LeftName>LicketySplit-Left</p1:LeftName>
+                      <p1:RightName>LicketySplit-Right</p1:RightName>
+                    </Combinator>
+                  </Expression>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>TouchCheck</Name>
+                  </Expression>
+                  <Expression xsi:type="Combinator">
+                    <Combinator xsi:type="dev:PartDone">
+                      <dev:Kind>licketySplit</dev:Kind>
+                      <dev:CloseSeconds>0</dev:CloseSeconds>
+                    </Combinator>
+                  </Expression>
+                  <Expression xsi:type="WorkflowOutput" />
+                </Nodes>
+                <Edges>
+                  <Edge From="0" To="1" Label="Source1" />
+                  <Edge From="2" To="3" Label="Source1" />
+                  <Edge From="3" To="4" Label="Source1" />
+                  <Edge From="5" To="7" Label="Source1" />
+                  <Edge From="6" To="7" Label="Source2" />
+                  <Edge From="4" To="7" Label="Source3" />
                   <Edge From="7" To="9" Label="Source1" />
                   <Edge From="8" To="9" Label="Source2" />
                   <Edge From="9" To="10" Label="Source1" />

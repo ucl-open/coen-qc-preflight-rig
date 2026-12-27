@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -19,7 +19,7 @@ using CoenRigs.Video;
 using OpenCV.Net;
 
 // What only the preflight does, beside the lab's pieces (the rig list) and its check (CoenRigs.Devices PreflightChecks):
-// never a device opened here (Pip, 16 Nov 2026): the projector's timing recorded (the sync square's pattern sent into lib-coen-rigs' SyncSquare, and its frame rows and the photodiode's events written), the LED arena's tiles lit one by one for its camera (each frame sent into the arena piece's Commands, what the camera saw written), and the dome's by-hand commands (SyncSquare, WhiteField, PlaySpeakers), each dropped while a check runs. C# 5: no interpolation, no ?. and no property initialisers. Bonsai measures: nothing here judges a device; coen_qc_preflight_rig.judge does.
+// never a device opened here (Pip, 16 Nov 2026): the projector's timing recorded (the sync square's pattern sent into lib-coen-rigs' SyncSquare, and its frame rows and the photodiode's events written), the LED arena's tiles lit one by one for its camera (each frame sent into the arena piece's Commands, what the camera saw written), the spouts' touches written for the water bridge check, and the dome's by-hand commands (SyncSquare, WhiteField, PlaySpeakers), each dropped while a check runs. C# 5: no interpolation, no ?. and no property initialisers. Bonsai measures: nothing here judges a device; coen_qc_preflight_rig.judge does.
 
 static class Preflight
 {
@@ -332,6 +332,88 @@ public class TakeFor
     public IObservable<TSource> Process<TSource>(IObservable<TSource> source, IObservable<TimeSpan> duration)
     {
         return duration.Take(1).SelectMany(d => source.TakeUntil(Observable.Timer(d)));
+    }
+}
+
+/// <summary>
+/// The spouts' touches for the water bridge check: every LickState event (register 32) of each lick detector from
+/// subscription for RecordSeconds, written whole at the end as FileName (Header: device,harpTime,value, the board's own
+/// timestamp and the payload, any channel's bit set while touched), the header alone when nothing touched a spout; then
+/// the file name and completes. The person at the rig touches each spout in turn meanwhile (the Preflight page says so):
+/// a touch on one spout that also registers on the other is water or a wire bridging them. Written at the end, so the
+/// file exists whatever came, from the FileName mapped by then. Bonsai measures: coen_qc_preflight_rig.spout_touch
+/// judges.
+/// </summary>
+[Combinator]
+[WorkflowElementCategory(ElementCategory.Combinator)]
+[Description("Writes each lick detector's LickState events (device,harpTime,value) from subscription for RecordSeconds to FileName, whole at the end, then completes. Inputs: the left detector's messages, the right's.")]
+public class WriteLickTouches
+{
+    public WriteLickTouches()
+    {
+        RecordSeconds = 15;
+        LeftName = "LicketySplit-Left";
+        RightName = "LicketySplit-Right";
+    }
+
+    [Description("The file the rows are written to, replaced: the check's LickTouches.csv.")]
+    public string FileName { get; set; }
+
+    [Description("Seconds of touches from the check's start: time to reach the spouts and touch each about 5 times.")]
+    public double RecordSeconds { get; set; }
+
+    [Description("The left detector's name in the rows (Source1's).")]
+    public string LeftName { get; set; }
+
+    [Description("The right detector's name in the rows (Source2's).")]
+    public string RightName { get; set; }
+
+    public const string Header = "device,harpTime,value";
+    const int LickState = 32;
+
+    public IObservable<string> Process(IObservable<Bonsai.Harp.HarpMessage> left, IObservable<Bonsai.Harp.HarpMessage> right)
+    {
+        return Observable.Create<string>(observer =>
+        {
+            var gate = new object();
+            var rows = new List<string>();
+            var ended = false;
+            Func<string, Action<Bonsai.Harp.HarpMessage>> take = name => m =>
+            {
+                if (m.Address != LickState || m.MessageType != Bonsai.Harp.MessageType.Event || m.Error || !m.IsTimestamped) return;
+                var row = Row(name, m.GetTimestamp(), m.GetPayloadByte());
+                lock (gate) if (!ended) rows.Add(row);
+            };
+            var end = Observable.Timer(TimeSpan.FromSeconds(RecordSeconds)).Subscribe(_ =>
+            {
+                string[] taken;
+                lock (gate)
+                {
+                    ended = true;
+                    taken = rows.ToArray();
+                }
+                try { Write(FileName, taken); }
+                catch (Exception error) { observer.OnError(error); return; }
+                observer.OnNext(FileName);
+                observer.OnCompleted();
+            });
+            return new CompositeDisposable(left.Subscribe(take(LeftName), observer.OnError),
+                                           right.Subscribe(take(RightName), observer.OnError), end);
+        });
+    }
+
+    public static string Row(string device, double seconds, byte value)
+    {
+        return device + "," + seconds.ToString("F6", Preflight.Invariant) + "," + value.ToString(Preflight.Invariant);
+    }
+
+    /// <summary>The header and the rows into fileName, replacing it, through a temporary file beside it.</summary>
+    public static void Write(string fileName, IEnumerable<string> rows)
+    {
+        var temporary = fileName + ".tmp";
+        File.WriteAllText(temporary, Header + "\n" + string.Concat(rows.Select(r => r + "\n")), new UTF8Encoding(false));
+        if (File.Exists(fileName)) File.Delete(fileName);
+        File.Move(temporary, fileName);
     }
 }
 
