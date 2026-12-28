@@ -274,7 +274,7 @@ def judge(rig_yml: Path, check: Path, thresholds: Path, rig_name: str, commit: s
             why = device_verdict(device, rows.get(device.name), limits.get(device.kind) or {}, rig, check, Path(rig_yml).parent)
             if device.kind == "licketySplit" and not why:  # counted, then touched with no bridge (spout_touch)
                 why, found = spout_touch.verdict(device.name, spouts, touches, limits["lickCrosstalk"]["windowMs"],
-                                                 limits["spoutTouch"])
+                                                 limits["spoutTouch"], [d.name for d in judged])
         devices.append({"device": device.name, "ok": not why, "why": why, **found})
     for extra in sorted(set(rows) - {d.name for d in planned}):
         devices.append({"device": extra, "ok": False, "why": "checked, but rig.yml does not declare it"})

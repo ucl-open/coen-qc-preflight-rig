@@ -61,12 +61,14 @@ licketySplit: { minMessages: 1 }
 lickCrosstalk: { windowMs: 20, minCoupled: 20, minRatio: 4, minShareCoupled: 4, minShare: 0.8, minTies: 8, minTieRatio: 2,
                  maxDropped: 5 }
 # spoutTouch: the water bridge check, judged by coen_qc_preflight_rig.spout_touch on the check's LickTouches.csv: with
-# no mouse, the person at the rig touches each spout in turn, about 5 times, while the check runs (src\dome.bonsai and
-# src\arena.bonsai SpoutTouches, 15 s). A detector's onset tied to another's (within 2 ticks, lickCrosstalk's ties), or
+# no mouse, the person at the rig touches each spout in turn, and the check waits until each has minTouches contacts
+# (src\dome.bonsai and src\arena.bonsai SpoutTouches: their MinTouches is this one, and MaxSeconds beside it, 55 s, is
+# the longest wait; tests\test_workflow.py holds them so). A detector's onset tied to another's (within 2 ticks,
+# lickCrosstalk's ties), or
 # coupled to the other's contact (lickCrosstalk's windowMs, inside it), is linked: a person touching one spout at a time
 # makes none, so maxLinked 0. In the first 2 minutes of B2's first runs on 22 and 23 Dec 2026, 47 right onsets were
-# coupled to its 68 left contacts and 23 to its 23: at 47 in 68, 5 touches on the left all pass unlinked about 1 time in
-# 350. Its other onsets are its own touches: minTouches or more, else the spout was not touched or its detector reads no
+# coupled to its 68 left contacts and 23 to its 23: at 47 in 68, 3 touches on the left all pass unlinked about 1 time in
+# 34. Its other onsets are its own touches: minTouches or more, else the spout was not touched or its detector reads no
 # contact. First guesses, to be set from rig runs.
 spoutTouch: { minTouches: 3, maxLinked: 0 }
 # camera: frames per second over the frequency of the trigger whose wiring line (CameraTrigger) names the camera; a

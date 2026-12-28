@@ -1,5 +1,4 @@
-"""The water bridge check (spout_touch): with no mouse, the person at the rig touches each spout in turn while the check
-runs; a touch on one spout that also registers on the other is water or a wire bridging them (BLUE-OPTO-2, 16 to 23 Dec
+"""The water bridge check (spout_touch): with no mouse, the check waits for the person at the rig to touch each spout; a touch on one spout that also registers on the other is water or a wire bridging them (BLUE-OPTO-2, 16 to 23 Dec
 2026), judged on the check's LickTouches.csv as Preflight.cs WriteLickTouches writes it."""
 
 import json
@@ -102,7 +101,7 @@ def test_a_spout_not_touched_enough_fails_saying_what_to_do(tmp_path, count, sai
         _touches("LicketySplit-Right", [104 + 0.5 * k for k in range(count)])
     why, found = _verdicts(tmp_path, rows)["LicketySplit-Right"]
     assert found["touches"] == count
-    assert why == f"{said} registered, 3 needed: touch this spout 5 times while the check runs, then Retest"
+    assert why == f"{said} registered, 3 needed: touch this spout 3 times while the check runs, then Retest"
 
 
 def test_no_file_fails_as_not_recorded(tmp_path):
@@ -169,3 +168,25 @@ def test_a_retest_of_one_detector_judges_it_against_every_spout_touched(tmp_path
     # Retest Failed names the bridged detector alone; the part still records both, so the link is still seen
     entries, _ = _arena(tmp_path, _bridged(0.00118), only=["LicketySplit-Right"])
     assert list(entries) == ["LicketySplit-Right"] and entries["LicketySplit-Right"]["linked"] == 5
+
+
+def test_the_wait_s_fewest_touches_pass_clean_and_fail_bridged(tmp_path):
+    # 28 Dec 2026: the check ends at 3 contacts a spout. Clean, that passes; bridged, 3 left touches alone make 3 right
+    # contacts, so the check ends there and the right fails, though nobody touched it
+    lefts, rights = [100, 100.5, 101], [104, 104.5, 105]
+    clean = _touches("LicketySplit-Left", lefts) + _touches("LicketySplit-Right", rights)
+    assert {why for why, _ in _verdicts(tmp_path, clean).values()} == {""}
+    bridged = _touches("LicketySplit-Left", lefts) + _touches("LicketySplit-Right", [t + 0.001 for t in lefts], hold=0.05)
+    got = _verdicts(tmp_path, bridged)
+    assert got["LicketySplit-Left"][0] == "" and got["LicketySplit-Right"][0].startswith("3 of its 3 contacts came with")
+
+
+def test_a_retest_of_one_detector_with_the_other_spout_not_touched_fails(tmp_path):
+    # Its bridge shows only while the other spout is touched; a full check says it on the other's own entry alone
+    alone = _touches("LicketySplit-Right", [104, 104.5, 105])
+    entries, _ = _arena(tmp_path / "retest", alone, only=["LicketySplit-Right"])
+    assert entries["LicketySplit-Right"]["why"] == (
+        "0 touches registered on LicketySplit-Left's spout, 3 needed to find a bridge: touch each spout 3 times while "
+        "the check runs, then Retest")
+    entries, _ = _arena(tmp_path / "full", alone)
+    assert entries["LicketySplit-Right"]["ok"] and entries["LicketySplit-Left"]["why"].startswith("0 touches registered, 3")

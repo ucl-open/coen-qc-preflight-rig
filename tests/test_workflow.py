@@ -364,9 +364,10 @@ PART_KINDS = {"dome.bonsai": "licketySplit,microphone,speakerArray,projector", "
 
 @pytest.mark.parametrize("name", ["dome.bonsai", "arena.bonsai"])
 def test_each_check_of_the_lick_detectors_writes_the_spouts_touches_for_the_water_bridge_check(name):
-    # 23 Dec 2026 (BLUE-OPTO-2's bridge): at each check of a lick detector, while the person touches each spout, both
-    # detectors' messages from the check's start go into WriteLickTouches, which writes the check's LickTouches.csv, the
-    # file spout_touch judges, whole at its end; its end is PartDone's. Both two-spout rig lists name the detectors so.
+    # 23 Dec 2026 (BLUE-OPTO-2's bridge): at each check of a lick detector, both detectors' messages from the check's
+    # start go into WriteLickTouches, which waits for each spout's touches (28 Dec 2026), as many as the judge needs, and
+    # writes the check's LickTouches.csv, the file spout_touch judges, whole at its end; its end is PartDone's. Its
+    # counts on the way are the touches metric. Both two-spout rig lists name the detectors so.
     from coen_qc_preflight_rig import spout_touch
 
     wf = lint.Workflow(ROOT, name)
@@ -378,12 +379,17 @@ def test_each_check_of_the_lick_detectors_writes_the_spouts_touches_for_the_wate
     assert (names[feeds["Source1"]], names[feeds["Source2"]]) == ("LicketySplit-Left.Data", "LicketySplit-Right.Data")
     settings = {c.tag.split("}")[1]: c.text for c in inner[writer].find(W + "Combinator")}
     assert (settings["LeftName"], settings["RightName"]) == ("LicketySplit-Left", "LicketySplit-Right")
-    assert 10 <= float(settings["RecordSeconds"]) < 60, "time to touch both spouts, inside the check's 60 s part deadline"
+    limits = yaml.safe_load((ROOT / "config" / "thresholds.yml").read_text(encoding="utf-8"))["spoutTouch"]
+    assert int(settings["MinTouches"]) == limits["minTouches"], "the wait ends at what the judge needs"
+    assert float(settings["MaxSeconds"]) == 55, "the longest wait, its file still written inside the check's 60 s part deadline"
     (path,) = [a for a, b, label in inner_edges if b == feeds["Source3"]]
     assert inner[path].get(XSI) == "Format" and inner[path].findtext(W + "Format") == "{0}" + spout_touch.FILE
     assert inner[path].findtext(W + "Selector") == "Folder" and names[[a for a, b, _ in inner_edges if b == path][0]] == names[1]
     (done,) = [i for i, n in enumerate(inner) if _combinator(n) == "dev:PartDone"]
-    assert {label: a for a, b, label in inner_edges if b == done}["Source1"] == writer, "done once the file is written"
+    (metric,) = [i for i, n in enumerate(inner) if _combinator(n) == "orcl:ReportMetric"]
+    assert inner[metric].find(W + "Combinator")[0].text == "touches"  # app-rig-control's preflight.TOUCH_METRIC
+    assert [a for a, b, _ in inner_edges if b == metric] == [writer]
+    assert {label: a for a, b, label in inner_edges if b == done}["Source1"] == metric, "done once the file is written"
     cs = (ROOT / "src" / "TaskLogic" / "Preflight.cs").read_text(encoding="utf-8")
     assert f'public const string Header = "{",".join(spout_touch.COLUMNS)}";' in cs
     top = [e.findtext(W + "Name") or e.get("Path") or e.get(XSI) for e in wf.root.find(W + "Workflow").find(W + "Nodes")]

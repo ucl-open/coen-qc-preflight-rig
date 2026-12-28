@@ -7,7 +7,7 @@
                  xmlns:orcl="clr-namespace:CoenRigs.Control;assembly=CoenRigs.Control"
                  xmlns:lv="clr-namespace:CoenRigs.LiveView;assembly=CoenRigs.LiveView"
                  xmlns="https://bonsai-rx.org/2018/workflow">
-  <Description>The open LED arena's preflight, run from app-rig-control's Preflight page and card as the test mouse: the arena's rig list (CoenRigs.Blocks ArenaHardware) opens and readies every device as an arena task does, no experiment folder (NoExperimentFolder), and the lab's check (CoenRigs.Devices PreflightChecks) counts each rig.yml device from its piece's data (the rig list's taps, CoenRigs.Blocks ArenaHardwareTaps). The session stays at Ready: every check is the controller's Check command (PreflightChecks, with no Go), each in its own folder under ChecksFolder, its counted devices counted for TaskPath's countSeconds (config\task-arena.yml) and this workflow's parts (PartKinds licketySplit,ledArena) awaited, each run again at every check that names a device of its kind (CheckStarted, ChecksOfKind) and reporting its end on CheckPartDone (PartDone) once its file is closed. The LED arena (LedArena-Main) is no counted device: its Arduino sends only when commanded. A missing or silent arena stops the preflight at Start naming it (its Ready stage), and at a check of LedArena-Main each rig.yml tile is lit white in turn and what the overhead camera saw is written as the check's LedArena-Main.csv (LedArenaTiles), so the judge sees every tile light, with no question asked. At a check of a lick detector every LickState event of both detectors is written for 15 s as the check's LickTouches.csv while the person at the rig touches each spout in turn (SpoutTouches), so the judge sees a touch on one spout register on the other: the water bridge check, the one thing the check asks of a person. A device that fails as it opens stops the preflight naming it, as it stops a task. Each Harp device's clock must agree with the timestamp generator's (HarpClockAgrees) before Ready. Pulse and Reset on BehaviorBoard-Main are the board's ManualPulses piece. coen_qc_preflight_rig.judge applies the thresholds.</Description>
+  <Description>The open LED arena's preflight, run from app-rig-control's Preflight page and card as the test mouse: the arena's rig list (CoenRigs.Blocks ArenaHardware) opens and readies every device as an arena task does, no experiment folder (NoExperimentFolder), and the lab's check (CoenRigs.Devices PreflightChecks) counts each rig.yml device from its piece's data (the rig list's taps, CoenRigs.Blocks ArenaHardwareTaps). The session stays at Ready: every check is the controller's Check command (PreflightChecks, with no Go), each in its own folder under ChecksFolder, its counted devices counted for TaskPath's countSeconds (config\task-arena.yml) and this workflow's parts (PartKinds licketySplit,ledArena) awaited, each run again at every check that names a device of its kind (CheckStarted, ChecksOfKind) and reporting its end on CheckPartDone (PartDone) once its file is closed. The LED arena (LedArena-Main) is no counted device: its Arduino sends only when commanded. A missing or silent arena stops the preflight at Start naming it (its Ready stage), and at a check of LedArena-Main each rig.yml tile is lit white in turn and what the overhead camera saw is written as the check's LedArena-Main.csv (LedArenaTiles), so the judge sees every tile light, with no question asked. At a check of a lick detector every LickState event of both detectors is written as the check's LickTouches.csv until the person at the rig has touched each spout 3 times, or for 55 s (SpoutTouches), so the judge sees a touch on one spout register on the other: the water bridge check, the one thing the check asks of a person. A device that fails as it opens stops the preflight naming it, as it stops a task. Each Harp device's clock must agree with the timestamp generator's (HarpClockAgrees) before Ready. Pulse and Reset on BehaviorBoard-Main are the board's ManualPulses piece. coen_qc_preflight_rig.judge applies the thresholds.</Description>
   <Workflow>
     <Nodes>
       <Expression xsi:type="ExternalizedMapping">
@@ -160,7 +160,7 @@
       </Expression>
       <Expression xsi:type="GroupWorkflow">
         <Name>SpoutTouches</Name>
-        <Description>The water bridge check (23 Dec 2026, BLUE-OPTO-2: water bridging the spouts made a left contact register on the right detector too), for the judge (coen_qc_preflight_rig.spout_touch), at each check of a lick detector (CheckStarted, ChecksOfKind licketySplit): from the check's start, while the person at the rig touches each spout in turn (the Preflight page says so; the one thing the check asks of a person, as a bridge sends nothing without a contact), every LickState event of LicketySplit-Left.Data and LicketySplit-Right.Data for 15 s (WriteLickTouches) written whole into the check's folder as LickTouches.csv (device,harpTime,value), then PartDone into CheckPartDone. A touch on one spout that also registers on the other fails that detector as bridged; a spout not touched fails as untouched.</Description>
+        <Description>The water bridge check (23 Dec 2026, BLUE-OPTO-2: water bridging the spouts made a left contact register on the right detector too), for the judge (coen_qc_preflight_rig.spout_touch), at each check of a lick detector (CheckStarted, ChecksOfKind licketySplit): from the check's start, while the person at the rig touches each spout in turn (the Preflight page says so; the one thing the check asks of a person, as a bridge sends nothing without a contact), every LickState event of LicketySplit-Left.Data and LicketySplit-Right.Data until each spout has MinTouches contacts (config\thresholds.yml's spoutTouch minTouches), or for MaxSeconds (WriteLickTouches), written whole into the check's folder as LickTouches.csv (device,harpTime,value), then PartDone into CheckPartDone. Each spout's contacts so far are the touches metric (ReportMetric: LicketySplit-Left 1/3,LicketySplit-Right 0/3), by which the page says what is still owed. The check's other parts run meanwhile; its raw.csv and result wait for this one. A touch on one spout that also registers on the other fails that detector as bridged; a spout touched fewer times fails as not touched.</Description>
         <Workflow>
           <Nodes>
             <Expression xsi:type="SubscribeSubject">
@@ -203,9 +203,15 @@
                   <Expression xsi:type="Combinator">
                     <Combinator xsi:type="p1:WriteLickTouches">
                       <p1:FileName />
-                      <p1:RecordSeconds>15</p1:RecordSeconds>
+                      <p1:MinTouches>3</p1:MinTouches>
+                      <p1:MaxSeconds>55</p1:MaxSeconds>
                       <p1:LeftName>LicketySplit-Left</p1:LeftName>
                       <p1:RightName>LicketySplit-Right</p1:RightName>
+                    </Combinator>
+                  </Expression>
+                  <Expression xsi:type="Combinator">
+                    <Combinator xsi:type="orcl:ReportMetric">
+                      <orcl:Name>touches</orcl:Name>
                     </Combinator>
                   </Expression>
                   <Expression xsi:type="SubscribeSubject">
@@ -226,9 +232,10 @@
                   <Edge From="5" To="7" Label="Source1" />
                   <Edge From="6" To="7" Label="Source2" />
                   <Edge From="4" To="7" Label="Source3" />
-                  <Edge From="7" To="9" Label="Source1" />
-                  <Edge From="8" To="9" Label="Source2" />
-                  <Edge From="9" To="10" Label="Source1" />
+                  <Edge From="7" To="8" Label="Source1" />
+                  <Edge From="8" To="10" Label="Source1" />
+                  <Edge From="9" To="10" Label="Source2" />
+                  <Edge From="10" To="11" Label="Source1" />
                 </Edges>
               </Workflow>
             </Expression>

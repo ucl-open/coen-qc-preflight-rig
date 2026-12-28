@@ -336,22 +336,25 @@ public class TakeFor
 }
 
 /// <summary>
-/// The spouts' touches for the water bridge check: every LickState event (register 32) of each lick detector from
-/// subscription for RecordSeconds, written whole at the end as FileName (Header: device,harpTime,value, the board's own
-/// timestamp and the payload, any channel's bit set while touched), the header alone when nothing touched a spout; then
-/// the file name and completes. The person at the rig touches each spout in turn meanwhile (the Preflight page says so):
-/// a touch on one spout that also registers on the other is water or a wire bridging them. Written at the end, so the
-/// file exists whatever came, from the FileName mapped by then. Bonsai measures: coen_qc_preflight_rig.spout_touch
-/// judges.
+/// The spouts' touches for the water bridge check, waited for: every LickState event (register 32) of each lick detector
+/// from subscription until each has MinTouches contacts and SettleSeconds more, or for MaxSeconds, written whole at the
+/// end as FileName (Header: device,harpTime,value, the board's own timestamp and the payload, any channel's bit set while
+/// touched), the header alone when nothing touched a spout; then completes. Meanwhile gives each detector's contacts so
+/// far as text, "LicketySplit-Left 1/3,LicketySplit-Right 0/3", at subscription and at each contact up to MinTouches: the
+/// touches metric, by which the Preflight page asks for those still owed. The person at the rig touches each spout in
+/// turn: a touch on one that also registers on the other is water or a wire bridging them. A contact here is
+/// spout_touch's (a detector's bits from all clear to any set), a bridged one among them: which came with one on the
+/// other spout is the judge's (coen_qc_preflight_rig.spout_touch). Bonsai measures.
 /// </summary>
 [Combinator]
 [WorkflowElementCategory(ElementCategory.Combinator)]
-[Description("Writes each lick detector's LickState events (device,harpTime,value) from subscription for RecordSeconds to FileName, whole at the end, then completes. Inputs: the left detector's messages, the right's.")]
+[Description("Writes each lick detector's LickState events (device,harpTime,value) to FileName, whole at the end, once each has MinTouches contacts or after MaxSeconds, then completes; gives each one's contacts so far as text meanwhile. Inputs: the left detector's messages, the right's.")]
 public class WriteLickTouches
 {
     public WriteLickTouches()
     {
-        RecordSeconds = 15;
+        MinTouches = 3;
+        MaxSeconds = 55;
         LeftName = "LicketySplit-Left";
         RightName = "LicketySplit-Right";
     }
@@ -359,8 +362,11 @@ public class WriteLickTouches
     [Description("The file the rows are written to, replaced: the check's LickTouches.csv.")]
     public string FileName { get; set; }
 
-    [Description("Seconds of touches from the check's start: time to reach the spouts and touch each about 5 times.")]
-    public double RecordSeconds { get; set; }
+    [Description("The contacts each detector needs for the wait to end: config\\thresholds.yml's spoutTouch minTouches, which the judge holds each spout to.")]
+    public int MinTouches { get; set; }
+
+    [Description("The longest wait for them, seconds from the check's start; inside the check's 60 s part deadline, so what came is still written and judged.")]
+    public double MaxSeconds { get; set; }
 
     [Description("The left detector's name in the rows (Source1's).")]
     public string LeftName { get; set; }
@@ -369,7 +375,16 @@ public class WriteLickTouches
     public string RightName { get; set; }
 
     public const string Header = "device,harpTime,value";
+    /// <summary>Recorded on after the last contact needed, so its echo through a bridge (up to 15 ms later on BLUE-OPTO-2) is in the file.</summary>
+    public const double SettleSeconds = 0.5;
     const int LickState = 32;
+
+    class Spout
+    {
+        public string Name;
+        public bool Touching;
+        public int Contacts;
+    }
 
     public IObservable<string> Process(IObservable<Bonsai.Harp.HarpMessage> left, IObservable<Bonsai.Harp.HarpMessage> right)
     {
@@ -377,28 +392,46 @@ public class WriteLickTouches
         {
             var gate = new object();
             var rows = new List<string>();
+            var needed = MinTouches;
+            var spouts = new[] { new Spout { Name = LeftName }, new Spout { Name = RightName } };
             var ended = false;
-            Func<string, Action<Bonsai.Harp.HarpMessage>> take = name => m =>
-            {
-                if (m.Address != LickState || m.MessageType != Bonsai.Harp.MessageType.Event || m.Error || !m.IsTimestamped) return;
-                var row = Row(name, m.GetTimestamp(), m.GetPayloadByte());
-                lock (gate) if (!ended) rows.Add(row);
-            };
-            var end = Observable.Timer(TimeSpan.FromSeconds(RecordSeconds)).Subscribe(_ =>
+            var end = new SerialDisposable();
+            Action<long> finish = _ =>
             {
                 string[] taken;
                 lock (gate)
                 {
+                    if (ended) return;
                     ended = true;
                     taken = rows.ToArray();
                 }
                 try { Write(FileName, taken); }
                 catch (Exception error) { observer.OnError(error); return; }
-                observer.OnNext(FileName);
                 observer.OnCompleted();
-            });
-            return new CompositeDisposable(left.Subscribe(take(LeftName), observer.OnError),
-                                           right.Subscribe(take(RightName), observer.OnError), end);
+            };
+            Action report = () => observer.OnNext(string.Join(",", spouts.Select(s => s.Name + " " + s.Contacts.ToString(Preflight.Invariant) + "/" + needed.ToString(Preflight.Invariant))));
+            Func<Spout, Action<Bonsai.Harp.HarpMessage>> take = spout => m =>
+            {
+                if (m.Address != LickState || m.MessageType != Bonsai.Harp.MessageType.Event || m.Error || !m.IsTimestamped) return;
+                var value = m.GetPayloadByte();
+                var row = Row(spout.Name, m.GetTimestamp(), value);
+                lock (gate)
+                {
+                    if (ended) return;
+                    rows.Add(row);
+                    var began = value != 0 && !spout.Touching;
+                    spout.Touching = value != 0;
+                    if (!began || spout.Contacts >= needed) return;
+                    spout.Contacts++;
+                    report();
+                    if (spouts.All(s => s.Contacts >= needed))  // in place of the longest wait
+                        end.Disposable = Observable.Timer(TimeSpan.FromSeconds(SettleSeconds)).Subscribe(finish);
+                }
+            };
+            lock (gate) report();
+            end.Disposable = Observable.Timer(TimeSpan.FromSeconds(MaxSeconds)).Subscribe(finish);
+            return new CompositeDisposable(left.Subscribe(take(spouts[0]), observer.OnError),
+                                           right.Subscribe(take(spouts[1]), observer.OnError), end);
         });
     }
 
