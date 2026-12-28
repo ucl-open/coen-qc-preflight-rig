@@ -19,7 +19,7 @@ using CoenRigs.Video;
 using OpenCV.Net;
 
 // What only the preflight does, beside the lab's pieces (the rig list) and its check (CoenRigs.Devices PreflightChecks):
-// never a device opened here (Pip, 16 Nov 2026): the projector's timing recorded (the sync square's pattern sent into lib-coen-rigs' SyncSquare, and its frame rows and the photodiode's events written), the LED arena's tiles lit one by one for its camera (each frame sent into the arena piece's Commands, what the camera saw written), and the dome's by-hand commands (SyncSquare, WhiteField, PlaySpeakers), each dropped while a check runs. C# 5: no interpolation, no ?. and no property initialisers. Bonsai measures: nothing here judges a device; coen_qc_preflight_rig.judge does.
+// never a device opened here (Pip, 16 Nov 2026): the projector's timing recorded (the sync square's pattern sent into lib-coen-rigs' SyncSquare, and its frame rows and the photodiode's events written), the LED arena's tiles lit one by one for its camera (each frame sent into the arena piece's Commands, what the camera saw written), the spouts' touches written for the water bridge check, and the dome's by-hand commands (SyncSquare, WhiteField, PlaySpeakers), each dropped while a check runs. C# 5: no interpolation, no ?. and no property initialisers. Bonsai measures: nothing here judges a device; coen_qc_preflight_rig.judge does.
 
 static class Preflight
 {
@@ -332,6 +332,121 @@ public class TakeFor
     public IObservable<TSource> Process<TSource>(IObservable<TSource> source, IObservable<TimeSpan> duration)
     {
         return duration.Take(1).SelectMany(d => source.TakeUntil(Observable.Timer(d)));
+    }
+}
+
+/// <summary>
+/// The spouts' touches for the water bridge check, waited for: every LickState event (register 32) of each lick detector
+/// from subscription until each has MinTouches contacts and SettleSeconds more, or for MaxSeconds, written whole at the
+/// end as FileName (Header: device,harpTime,value, the board's own timestamp and the payload, any channel's bit set while
+/// touched), the header alone when nothing touched a spout; then completes. Meanwhile gives each detector's contacts so
+/// far as text, "LicketySplit-Left 1/5,LicketySplit-Right 0/5", at subscription and at each contact up to MinTouches: the
+/// touches metric, by which the Preflight page asks for those still owed. The person at the rig touches each spout in
+/// turn: a touch on one that also registers on the other is water or a wire bridging them. A contact here is
+/// spout_touch's (a detector's bits from all clear to any set), a bridged one among them: which came with one on the
+/// other spout is the judge's (coen_qc_preflight_rig.spout_touch). Bonsai measures.
+/// </summary>
+[Combinator]
+[WorkflowElementCategory(ElementCategory.Combinator)]
+[Description("Writes each lick detector's LickState events (device,harpTime,value) to FileName, whole at the end, once each has MinTouches contacts or after MaxSeconds, then completes; gives each one's contacts so far as text meanwhile. Inputs: the left detector's messages, the right's.")]
+public class WriteLickTouches
+{
+    public WriteLickTouches()
+    {
+        MinTouches = 5;
+        MaxSeconds = 55;
+        LeftName = "LicketySplit-Left";
+        RightName = "LicketySplit-Right";
+    }
+
+    [Description("The file the rows are written to, replaced: the check's LickTouches.csv.")]
+    public string FileName { get; set; }
+
+    [Description("The contacts each detector needs for the wait to end: config\\thresholds.yml's spoutTouch minTouches, which the judge holds each spout to.")]
+    public int MinTouches { get; set; }
+
+    [Description("The longest wait for them, seconds from the check's start; inside the check's 60 s part deadline, so what came is still written and judged.")]
+    public double MaxSeconds { get; set; }
+
+    [Description("The left detector's name in the rows (Source1's).")]
+    public string LeftName { get; set; }
+
+    [Description("The right detector's name in the rows (Source2's).")]
+    public string RightName { get; set; }
+
+    public const string Header = "device,harpTime,value";
+    /// <summary>Recorded on after the last contact needed, so its echo through a bridge (up to 15 ms later on BLUE-OPTO-2) is in the file.</summary>
+    public const double SettleSeconds = 0.5;
+    const int LickState = 32;
+
+    class Spout
+    {
+        public string Name;
+        public bool Touching;
+        public int Contacts;
+    }
+
+    public IObservable<string> Process(IObservable<Bonsai.Harp.HarpMessage> left, IObservable<Bonsai.Harp.HarpMessage> right)
+    {
+        return Observable.Create<string>(observer =>
+        {
+            var gate = new object();
+            var rows = new List<string>();
+            var needed = MinTouches;
+            var spouts = new[] { new Spout { Name = LeftName }, new Spout { Name = RightName } };
+            var ended = false;
+            var end = new SerialDisposable();
+            Action<long> finish = _ =>
+            {
+                string[] taken;
+                lock (gate)
+                {
+                    if (ended) return;
+                    ended = true;
+                    taken = rows.ToArray();
+                }
+                try { Write(FileName, taken); }
+                catch (Exception error) { observer.OnError(error); return; }
+                observer.OnCompleted();
+            };
+            Action report = () => observer.OnNext(string.Join(",", spouts.Select(s => s.Name + " " + s.Contacts.ToString(Preflight.Invariant) + "/" + needed.ToString(Preflight.Invariant))));
+            Func<Spout, Action<Bonsai.Harp.HarpMessage>> take = spout => m =>
+            {
+                if (m.Address != LickState || m.MessageType != Bonsai.Harp.MessageType.Event || m.Error || !m.IsTimestamped) return;
+                var value = m.GetPayloadByte();
+                var row = Row(spout.Name, m.GetTimestamp(), value);
+                lock (gate)
+                {
+                    if (ended) return;
+                    rows.Add(row);
+                    var began = value != 0 && !spout.Touching;
+                    spout.Touching = value != 0;
+                    if (!began || spout.Contacts >= needed) return;
+                    spout.Contacts++;
+                    report();
+                    if (spouts.All(s => s.Contacts >= needed))  // in place of the longest wait
+                        end.Disposable = Observable.Timer(TimeSpan.FromSeconds(SettleSeconds)).Subscribe(finish);
+                }
+            };
+            lock (gate) report();
+            end.Disposable = Observable.Timer(TimeSpan.FromSeconds(MaxSeconds)).Subscribe(finish);
+            return new CompositeDisposable(left.Subscribe(take(spouts[0]), observer.OnError),
+                                           right.Subscribe(take(spouts[1]), observer.OnError), end);
+        });
+    }
+
+    public static string Row(string device, double seconds, byte value)
+    {
+        return device + "," + seconds.ToString("F6", Preflight.Invariant) + "," + value.ToString(Preflight.Invariant);
+    }
+
+    /// <summary>The header and the rows into fileName, replacing it, through a temporary file beside it.</summary>
+    public static void Write(string fileName, IEnumerable<string> rows)
+    {
+        var temporary = fileName + ".tmp";
+        File.WriteAllText(temporary, Header + "\n" + string.Concat(rows.Select(r => r + "\n")), new UTF8Encoding(false));
+        if (File.Exists(fileName)) File.Delete(fileName);
+        File.Move(temporary, fileName);
     }
 }
 

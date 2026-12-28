@@ -382,13 +382,38 @@ def test_a_lick_file_that_yields_no_event_is_unreadable_not_clean(tmp_path, dama
     record = json.loads(out.read_text(encoding="utf-8"))
     assert not record["passed"] and record["unread"] == {L: 0, R: 1}
     assert [p["rule"] for p in record["pairs"]] == ["unreadable"] * 2
-    assert f"{R} has 1 lick file of at least one message's length with no readable LickState" in record["pairs"][0]["why"]
+    assert f"{R} has 1 lick file of at least one message's length with no readable Harp" in record["pairs"][0]["why"]
 
 
 def test_one_whole_message_s_bytes_is_where_a_file_counts_as_unread(tmp_path):
     for k, data in enumerate([b"", bytes(lc.WIDTH - 1), bytes(lc.WIDTH)]):
         (tmp_path / f"LicketySplit-Left_32_{k}.bin").write_bytes(data)
     assert [lc.read_contacts([p]).unread for p in sorted(tmp_path.glob("*.bin"))] == [0, 0, 1]
+
+
+def reply(kind: int, value: int, address: int = 32) -> bytes:
+    # a read (1) or write (2) reply to the register, timestamped U8, as the board answers one
+    body = bytes([kind, 11, address, 255, 0x11]) + (1000).to_bytes(4, "little") + bytes([0, 0, value])
+    return body + bytes([sum(body) & 0xFF])
+
+
+# A never-licked spout whose file held only a read or write reply counted as unread (final audit of #33, 26 Dec 2026).
+@pytest.mark.parametrize("data, unread", [(reply(1, 0), 0), (reply(2, 0) + reply(1, 0), 0), (reply(1, 0)[:-1] + b"\0", 1),
+                                          (np.random.default_rng(1).bytes(4096), 1)],
+                         ids=["read reply", "write and read replies", "bad checksum", "noise"])
+def test_a_file_counts_as_unread_only_with_no_valid_message_of_any_type(tmp_path, data, unread):
+    path = tmp_path / "LicketySplit-Right_32_0.bin"
+    path.write_bytes(data)
+    found = lc.read_contacts([path])
+    assert (found.unread, len(found.on)) == (unread, 0)
+
+
+def test_a_never_licked_spout_with_only_a_read_reply_is_clean_not_unreadable(tmp_path):
+    messages = two_spouts_messages()
+    messages[R] = [reply(1, 0)]
+    out = tmp_path / "out.json"
+    assert cli.main(["licks", str(raw_run(tmp_path / "run", messages)), str(out)]) == cli.LICKS_CLEAN
+    assert json.loads(out.read_text(encoding="utf-8"))["unread"] == {L: 0, R: 0}
 
 
 def test_a_detector_with_one_contact_is_readable(tmp_path):

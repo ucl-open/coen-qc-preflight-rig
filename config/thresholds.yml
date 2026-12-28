@@ -5,7 +5,8 @@ timestampGeneratorGen3: { minMessages: 1 }
 stepperDriver: { minMessages: 1 }
 licketySplit: { minMessages: 1 }
 # lickCrosstalk: a contact on one spout registering on the other spout's detector (a water or electrical bridge), judged
-# over a run's lick files by coen_qc_preflight_rig.lick_crosstalk (`licks`), never by the check. Per direction A to B:
+# over a run's lick files by coen_qc_preflight_rig.lick_crosstalk (`licks`); the check's spoutTouch takes its windowMs.
+# Per direction A to B:
 # B's onsets starting after A's onset, by at most windowMs (and inside A's contact, where its offsets are known), are
 # coupled; one way at minRatio times the reverse count + 1, the direction fails by rule count (minCoupled or more) or
 # rule share (minShareCoupled or more and minShare of B's onsets). Onsets of both at most 2 ticks (64 us) apart are ties
@@ -53,11 +54,23 @@ licketySplit: { minMessages: 1 }
 # in 256 resyncs): 4000 files damaged in 1 to 5 places dropped 0 (3979), 1 (20) or 2 (1). A board's clock stepping back
 # mid-file drops every event on the shorter side of the step (10 s back 10%, 50% and 90% into the bridged fixture's 300
 # events: 10, 22 and 30 dropped; at 22 its coupled fell from 146 to 63). The recount's 2,592 real files dropped none. A
-# file of at least one message's bytes (13) that yields no event (noise, zeros, every checksum bad) also fails its pairs
-# as unreadable; only none, since 18 real files hold just 2 events and 38 cut at 4,096 bytes lose only their last,
+# file of at least one message's bytes (13) with no Harp message of any type passing its checksum (noise, zeros, every
+# checksum bad; a never-touched spout's file of only a read or write reply is readable, no contacts) also fails its
+# pairs as unreadable; only none, since 18 real files hold just 2 events and 38 cut at 4,096 bytes lose only their last,
 # partial message. A file damaged in part (a zeroed second half) is judged on what it yields.
 lickCrosstalk: { windowMs: 20, minCoupled: 20, minRatio: 4, minShareCoupled: 4, minShare: 0.8, minTies: 8, minTieRatio: 2,
                  maxDropped: 5 }
+# spoutTouch: the water bridge check, judged by coen_qc_preflight_rig.spout_touch on the check's LickTouches.csv: with
+# no mouse, the person at the rig touches each spout in turn, and the check waits until each has minTouches contacts
+# (src\dome.bonsai and src\arena.bonsai SpoutTouches: their MinTouches is this one, and MaxSeconds beside it, 55 s, is
+# the longest wait; tests\test_workflow.py holds them so). A detector's onset tied to another's (within 2 ticks,
+# lickCrosstalk's ties), or
+# coupled to the other's contact (lickCrosstalk's windowMs, inside it), is linked: a person touching one spout at a time
+# makes none, so maxLinked 0. In the first 2 minutes of B2's first runs on 22 and 23 Dec 2026, 47 right onsets were
+# coupled to its 68 left contacts and 23 to its 23: at 47 in 68, 5 touches on the left all pass unlinked about 1 time in
+# 350. Its other onsets are its own touches: minTouches or more, else the spout was not touched or its detector reads no
+# contact. First guesses, to be set from rig runs.
+spoutTouch: { minTouches: 5, maxLinked: 0 }
 # camera: frames per second over the frequency of the trigger whose wiring line (CameraTrigger) names the camera; a
 # PylonCamera no line names runs free, held to freeRunningRateFraction of its pfsPath's AcquisitionFrameRate.
 camera: { minRateFraction: 0.98, freeRunningRateFraction: 0.90 }
