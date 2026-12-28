@@ -70,7 +70,10 @@ lickCrosstalk: { windowMs: 20, minCoupled: 20, minRatio: 4, minShareCoupled: 4, 
 # coupled to its 68 left contacts and 23 to its 23: at 47 in 68, 5 touches on the left all pass unlinked about 1 time in
 # 350. Its other onsets are its own touches: minTouches or more, else the spout was not touched or its detector reads no
 # contact. First guesses, to be set from rig runs.
-spoutTouch: { minTouches: 5, maxLinked: 0 }
+# minTouchGapMs: a contact counts as a touch only if it starts at least this long after the last counted one on that
+# spout, so one touch bouncing is one (SpoutTouches' MinTouchGapMs is this one too; every contact is still held to
+# maxLinked). UNTUNED: 100 is a guess until a real rig's LickTouches.csv is looked at for how long a fingertip bounces.
+spoutTouch: { minTouches: 5, minTouchGapMs: 100, maxLinked: 0 }
 # camera: frames per second over the frequency of the trigger whose wiring line (CameraTrigger) names the camera; a
 # PylonCamera no line names runs free, held to freeRunningRateFraction of its pfsPath's AcquisitionFrameRate.
 camera: { minRateFraction: 0.98, freeRunningRateFraction: 0.90 }

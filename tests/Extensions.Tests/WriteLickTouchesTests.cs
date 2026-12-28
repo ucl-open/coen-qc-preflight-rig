@@ -100,6 +100,37 @@ public class WriteLickTouchesTests
     }
 
     [TestMethod]
+    public void OneContactBouncingIsOneTouchAndDoesNotEndTheWait()
+    {
+        var got = Run(1.2, (left, right) =>
+        {
+            for (var i = 0; i < 5; i++) Touch(right, 10 + i);
+            for (var i = 0; i < 5; i++)  // 4 ms apart
+            {
+                left.OnNext(HarpMessage.FromByte(32, 20 + 0.004 * i, MessageType.Event, 1));
+                left.OnNext(HarpMessage.FromByte(32, 20.002 + 0.004 * i, MessageType.Event, 0));
+            }
+        });
+        Assert.IsTrue(got.Seconds >= 1.1, "it waited to MaxSeconds for the left's other touches, not " + got.Seconds + " s");
+        Assert.AreEqual("LicketySplit-Left 1/5,LicketySplit-Right 5/5", got.Counts.Last());
+        Assert.AreEqual(20, got.Text.Split('\n').Count(r => r.StartsWith("LicketySplit-")), "every bounce is still written");
+    }
+
+    [TestMethod]
+    public void TheGapIsFromTheLastCountedContactAndOneToTheTickCounts()
+    {
+        var got = Run(0.3, (left, right) =>
+        {
+            foreach (var at in new[] { 1000.0, 1000.06, 1000.1, 1000.16, 1000.2 })  // 100 ms: 3125 ticks
+            {
+                left.OnNext(HarpMessage.FromByte(32, at, MessageType.Event, 1));
+                left.OnNext(HarpMessage.FromByte(32, at + 0.01, MessageType.Event, 0));
+            }
+        });
+        Assert.AreEqual("LicketySplit-Left 3/5,LicketySplit-Right 0/5", got.Counts.Last());
+    }
+
+    [TestMethod]
     public void TheLastTouchsEchoThroughABridgeIsStillWritten()
     {
         // The right touched first, so the last contact needed is a left one: its echo on the right comes after it

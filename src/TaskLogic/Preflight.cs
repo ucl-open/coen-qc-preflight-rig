@@ -343,8 +343,8 @@ public class TakeFor
 /// far as text, "LicketySplit-Left 1/5,LicketySplit-Right 0/5", at subscription and at each contact up to MinTouches: the
 /// touches metric, by which the Preflight page asks for those still owed. The person at the rig touches each spout in
 /// turn: a touch on one that also registers on the other is water or a wire bridging them. A contact here is
-/// spout_touch's (a detector's bits from all clear to any set), a bridged one among them: which came with one on the
-/// other spout is the judge's (coen_qc_preflight_rig.spout_touch). Bonsai measures.
+/// spout_touch's (a detector's bits from all clear to any set, MinTouchGapMs or more after the last
+/// counted), a bridged one among them: which came with one on the other spout is the judge's (coen_qc_preflight_rig.spout_touch). Bonsai measures.
 /// </summary>
 [Combinator]
 [WorkflowElementCategory(ElementCategory.Combinator)]
@@ -354,6 +354,7 @@ public class WriteLickTouches
     public WriteLickTouches()
     {
         MinTouches = 5;
+        MinTouchGapMs = 100;
         MaxSeconds = 55;
         LeftName = "LicketySplit-Left";
         RightName = "LicketySplit-Right";
@@ -364,6 +365,9 @@ public class WriteLickTouches
 
     [Description("The contacts each detector needs for the wait to end: config\\thresholds.yml's spoutTouch minTouches, which the judge holds each spout to.")]
     public int MinTouches { get; set; }
+
+    [Description("A contact counts only if it starts at least this long after the last counted one on its spout, ms, so one touch bouncing is one: config\\thresholds.yml's spoutTouch minTouchGapMs, by which the judge counts too.")]
+    public double MinTouchGapMs { get; set; }
 
     [Description("The longest wait for them, seconds from the check's start; inside the check's 60 s part deadline, so what came is still written and judged.")]
     public double MaxSeconds { get; set; }
@@ -378,12 +382,14 @@ public class WriteLickTouches
     /// <summary>Recorded on after the last contact needed, so its echo through a bridge (up to 15 ms later on BLUE-OPTO-2) is in the file.</summary>
     public const double SettleSeconds = 0.5;
     const int LickState = 32;
+    const double HalfTick = 16e-6;  // of the Harp clock: a gap of MinTouchGapMs to the tick counts, however its float falls
 
     class Spout
     {
         public string Name;
         public bool Touching;
         public int Contacts;
+        public double LastCounted = double.NegativeInfinity;
     }
 
     public IObservable<string> Process(IObservable<Bonsai.Harp.HarpMessage> left, IObservable<Bonsai.Harp.HarpMessage> right)
@@ -393,6 +399,7 @@ public class WriteLickTouches
             var gate = new object();
             var rows = new List<string>();
             var needed = MinTouches;
+            var gap = MinTouchGapMs / 1000 - HalfTick;
             var spouts = new[] { new Spout { Name = LeftName }, new Spout { Name = RightName } };
             var ended = false;
             var end = new SerialDisposable();
@@ -414,14 +421,16 @@ public class WriteLickTouches
             {
                 if (m.Address != LickState || m.MessageType != Bonsai.Harp.MessageType.Event || m.Error || !m.IsTimestamped) return;
                 var value = m.GetPayloadByte();
-                var row = Row(spout.Name, m.GetTimestamp(), value);
+                var at = m.GetTimestamp();
+                var row = Row(spout.Name, at, value);
                 lock (gate)
                 {
                     if (ended) return;
                     rows.Add(row);
                     var began = value != 0 && !spout.Touching;
                     spout.Touching = value != 0;
-                    if (!began || spout.Contacts >= needed) return;
+                    if (!began || at - spout.LastCounted < gap || spout.Contacts >= needed) return;
+                    spout.LastCounted = at;
                     spout.Contacts++;
                     report();
                     if (spouts.All(s => s.Contacts >= needed))  // in place of the longest wait
