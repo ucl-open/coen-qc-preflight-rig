@@ -67,22 +67,22 @@ public class WriteLickTouchesTests
     {
         var got = Run(8, (left, right) =>
         {
-            for (var i = 0; i < 4; i++) Touch(left, 10 + i);  // a fourth is written, and counted no further
-            for (var i = 0; i < 3; i++) Touch(right, 20 + i);
+            for (var i = 0; i < 6; i++) Touch(left, 10 + i);  // a sixth is written, and counted no further
+            for (var i = 0; i < 5; i++) Touch(right, 20 + i);
         });
         Assert.IsTrue(got.Seconds < 4, "it ended " + got.Seconds + " s in, not at MaxSeconds");
-        CollectionAssert.AreEqual(new[] { "0/3,0/3", "1/3,0/3", "2/3,0/3", "3/3,0/3", "3/3,1/3", "3/3,2/3", "3/3,3/3" },
+        CollectionAssert.AreEqual(new[] { "0/5,0/5", "1/5,0/5", "2/5,0/5", "3/5,0/5", "4/5,0/5", "5/5,0/5", "5/5,1/5", "5/5,2/5", "5/5,3/5", "5/5,4/5", "5/5,5/5" },
             got.Counts.Select(c => c.Replace("LicketySplit-Left ", "").Replace("LicketySplit-Right ", "")).ToArray());
-        Assert.AreEqual("LicketySplit-Left 0/3,LicketySplit-Right 0/3", got.Counts[0], "the metric app-rig-control reads");
-        Assert.AreEqual(14, got.Text.Split('\n').Count(r => r.StartsWith("LicketySplit-")));
+        Assert.AreEqual("LicketySplit-Left 0/5,LicketySplit-Right 0/5", got.Counts[0], "the metric app-rig-control reads");
+        Assert.AreEqual(22, got.Text.Split('\n').Count(r => r.StartsWith("LicketySplit-")));
     }
 
     [TestMethod]
     public void OneSpoutTouchedIsNotEnough()
     {
-        var got = Run(1.2, (left, right) => { for (var i = 0; i < 6; i++) Touch(left, 10 + i); });
+        var got = Run(1.2, (left, right) => { for (var i = 0; i < 8; i++) Touch(left, 10 + i); });
         Assert.IsTrue(got.Seconds >= 1.1, "it waited to MaxSeconds for the other spout, not " + got.Seconds + " s");
-        Assert.AreEqual("LicketySplit-Left 3/3,LicketySplit-Right 0/3", got.Counts.Last());
+        Assert.AreEqual("LicketySplit-Left 5/5,LicketySplit-Right 0/5", got.Counts.Last());
     }
 
     [TestMethod]
@@ -96,7 +96,7 @@ public class WriteLickTouchesTests
             left.OnNext(HarpMessage.FromByte(32, 1.3, MessageType.Event, 2));
             left.OnNext(HarpMessage.FromByte(32, 1.4, MessageType.Event, 0));
         });
-        Assert.AreEqual("LicketySplit-Left 1/3,LicketySplit-Right 0/3", got.Counts.Last());
+        Assert.AreEqual("LicketySplit-Left 1/5,LicketySplit-Right 0/5", got.Counts.Last());
     }
 
     [TestMethod]
@@ -105,12 +105,12 @@ public class WriteLickTouchesTests
         // The right touched first, so the last contact needed is a left one: its echo on the right comes after it
         var got = Run(8, (left, right) =>
         {
-            for (var i = 0; i < 3; i++) Touch(right, 10 + i);
-            for (var i = 0; i < 3; i++) Touch(left, 20 + i);
+            for (var i = 0; i < 5; i++) Touch(right, 10 + i);
+            for (var i = 0; i < 5; i++) Touch(left, 20 + i);
             System.Threading.Thread.Sleep(50);
-            right.OnNext(HarpMessage.FromByte(32, 22.5, MessageType.Event, 1));
+            right.OnNext(HarpMessage.FromByte(32, 24.5, MessageType.Event, 1));
         });
-        StringAssert.Contains(got.Text, "LicketySplit-Right,22.500000,1\n");
+        StringAssert.Contains(got.Text, "LicketySplit-Right,24.500000,1\n");
     }
 
     [TestMethod]

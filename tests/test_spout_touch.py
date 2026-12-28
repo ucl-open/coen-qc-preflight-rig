@@ -95,13 +95,13 @@ def test_the_other_spout_touched_later_than_the_window_or_after_the_contact_is_n
                                                                      "linkedMedianMs": None})
 
 
-@pytest.mark.parametrize("count, said", [(0, "0 touches"), (1, "1 touch"), (2, "2 touches")])
+@pytest.mark.parametrize("count, said", [(0, "0 touches"), (1, "1 touch"), (4, "4 touches")])
 def test_a_spout_not_touched_enough_fails_saying_what_to_do(tmp_path, count, said):
     rows = _touches("LicketySplit-Left", [100 + 0.5 * k for k in range(5)]) + \
         _touches("LicketySplit-Right", [104 + 0.5 * k for k in range(count)])
     why, found = _verdicts(tmp_path, rows)["LicketySplit-Right"]
     assert found["touches"] == count
-    assert why == f"{said} registered, 3 needed: touch this spout 3 times while the check runs, then Retest"
+    assert why == f"{said} registered, 5 needed: touch this spout 5 times while the check runs, then Retest"
 
 
 def test_no_file_fails_as_not_recorded(tmp_path):
@@ -171,22 +171,22 @@ def test_a_retest_of_one_detector_judges_it_against_every_spout_touched(tmp_path
 
 
 def test_the_wait_s_fewest_touches_pass_clean_and_fail_bridged(tmp_path):
-    # 28 Dec 2026: the check ends at 3 contacts a spout. Clean, that passes; bridged, 3 left touches alone make 3 right
+    # 28 Dec 2026: the check ends at 5 contacts a spout. Clean, that passes; bridged, 5 left touches alone make 5 right
     # contacts, so the check ends there and the right fails, though nobody touched it
-    lefts, rights = [100, 100.5, 101], [104, 104.5, 105]
+    lefts, rights = [100, 100.5, 101, 101.5, 102], [104, 104.5, 105, 105.5, 106]
     clean = _touches("LicketySplit-Left", lefts) + _touches("LicketySplit-Right", rights)
     assert {why for why, _ in _verdicts(tmp_path, clean).values()} == {""}
     bridged = _touches("LicketySplit-Left", lefts) + _touches("LicketySplit-Right", [t + 0.001 for t in lefts], hold=0.05)
     got = _verdicts(tmp_path, bridged)
-    assert got["LicketySplit-Left"][0] == "" and got["LicketySplit-Right"][0].startswith("3 of its 3 contacts came with")
+    assert got["LicketySplit-Left"][0] == "" and got["LicketySplit-Right"][0].startswith("5 of its 5 contacts came with")
 
 
 def test_a_retest_of_one_detector_with_the_other_spout_not_touched_fails(tmp_path):
     # Its bridge shows only while the other spout is touched; a full check says it on the other's own entry alone
-    alone = _touches("LicketySplit-Right", [104, 104.5, 105])
+    alone = _touches("LicketySplit-Right", [104, 104.5, 105, 105.5, 106])
     entries, _ = _arena(tmp_path / "retest", alone, only=["LicketySplit-Right"])
     assert entries["LicketySplit-Right"]["why"] == (
-        "0 touches registered on LicketySplit-Left's spout, 3 needed to find a bridge: touch each spout 3 times while "
+        "0 touches registered on LicketySplit-Left's spout, 5 needed to find a bridge: touch each spout 5 times while "
         "the check runs, then Retest")
     entries, _ = _arena(tmp_path / "full", alone)
-    assert entries["LicketySplit-Right"]["ok"] and entries["LicketySplit-Left"]["why"].startswith("0 touches registered, 3")
+    assert entries["LicketySplit-Right"]["ok"] and entries["LicketySplit-Left"]["why"].startswith("0 touches registered, 5")

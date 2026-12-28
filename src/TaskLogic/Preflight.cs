@@ -340,7 +340,7 @@ public class TakeFor
 /// from subscription until each has MinTouches contacts and SettleSeconds more, or for MaxSeconds, written whole at the
 /// end as FileName (Header: device,harpTime,value, the board's own timestamp and the payload, any channel's bit set while
 /// touched), the header alone when nothing touched a spout; then completes. Meanwhile gives each detector's contacts so
-/// far as text, "LicketySplit-Left 1/3,LicketySplit-Right 0/3", at subscription and at each contact up to MinTouches: the
+/// far as text, "LicketySplit-Left 1/5,LicketySplit-Right 0/5", at subscription and at each contact up to MinTouches: the
 /// touches metric, by which the Preflight page asks for those still owed. The person at the rig touches each spout in
 /// turn: a touch on one that also registers on the other is water or a wire bridging them. A contact here is
 /// spout_touch's (a detector's bits from all clear to any set), a bridged one among them: which came with one on the
@@ -353,7 +353,7 @@ public class WriteLickTouches
 {
     public WriteLickTouches()
     {
-        MinTouches = 3;
+        MinTouches = 5;
         MaxSeconds = 55;
         LeftName = "LicketySplit-Left";
         RightName = "LicketySplit-Right";
