@@ -19,4 +19,8 @@
     <ProjectReference Include="..\..\src\Extensions.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <None Include="..\fixtures\touch-counts.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

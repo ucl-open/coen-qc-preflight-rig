@@ -49,7 +49,10 @@ def _bridged(lag_s, share=1.0):
 
 
 def _verdicts(tmp_path, rows):
-    found = spout_touch.read(write(tmp_path, rows))
+    return _judge(spout_touch.read(write(tmp_path, rows)))
+
+
+def _judge(found):
     return {name: spout_touch.verdict(name, SPOUTS, found, WINDOW_MS, LIMITS["spoutTouch"]) for name in SPOUTS}
 
 
@@ -72,6 +75,16 @@ def test_a_left_touch_that_registers_on_the_right_fails_the_right_as_bridged(tmp
     assert (found["touches"], found["linked"]) == (5, 0), "the left is touched, and drives the other: both fail"
 
 
+@pytest.mark.parametrize("source, echo", [("LicketySplit-Left", "LicketySplit-Right"), ("LicketySplit-Right", "LicketySplit-Left")])
+@pytest.mark.parametrize("lag_ms", [1.18, 5.0, 14.3])
+def test_a_weak_bridge_fails_both_when_the_taps_end_before_its_echo(tmp_path, source, echo, lag_ms):
+    # B2's weak bridge echoed 5 to 15 ms after the onset, as late as after a 5 ms tap has ended: windowMs alone decides
+    taps = [100 + 0.5 * k for k in range(5)]
+    got = _verdicts(tmp_path, _touches(source, taps, hold=0.005) + _touches(echo, [t + lag_ms / 1000 for t in taps], hold=0.05)
+                    + _touches(echo, [110 + t for t in taps]))
+    assert got[echo][0].startswith("5 of its 10 contacts came with") and got[source][0].startswith(f"5 of {echo}'s 10 contacts")
+
+
 def test_one_linked_contact_fails(tmp_path):
     # maxLinked 0: a person touching one spout at a time links none; B2 linked 47 of 68 left contacts at its weakest start
     assert _verdicts(tmp_path, _bridged(0.002, share=0.2))["LicketySplit-Right"][1]["linked"] == 1
@@ -90,8 +103,8 @@ def test_a_contact_on_both_at_once_is_linked_on_both(tmp_path):
         assert "(within 64 us)" in why
 
 
-def test_the_other_spout_touched_later_than_the_window_or_after_the_contact_is_not_linked(tmp_path):
-    # A second spout touched 30 ms into the first's contact (past windowMs), or 2 ms after it ended, is a touch of its own
+def test_the_other_spout_touched_later_than_the_window_is_not_linked(tmp_path):
+    # A second spout touched 30 ms into the first's contact (past windowMs), or 2 ms after an 80 ms one ended, is a touch of its own
     late = CLEAN + _touches("LicketySplit-Right", [100 + (WINDOW_MS + 10) / 1000]) + \
         _touches("LicketySplit-Right", [100.5 + 0.08 + 0.002])
     assert _verdicts(tmp_path, late)["LicketySplit-Right"] == ("", {"touches": 7, "linked": 0, "linkedFrom": None,
@@ -293,9 +306,32 @@ def test_one_contact_bouncing_is_one_touch(tmp_path):
     assert entries[RIGHT]["why"].startswith(f"1 touch registered on {LEFT}'s spout, 5 needed")
 
 
-def test_touches_the_gap_apart_each_count_measured_from_the_last_counted():
-    gap = LIMITS["spoutTouch"]["minTouchGapMs"]
-    exact = np.array([1000 + k * gap / 1000 for k in range(5)])  # to the tick, however the float falls
-    assert spout_touch.touches(exact, gap) == 5
-    assert spout_touch.touches(np.array([1.0, 1.0 + 0.6 * gap / 1000, 1.0 + 1.2 * gap / 1000]), gap) == 2
-    assert spout_touch.touches(np.array([]), gap) == 0
+COUNTS = [[part.strip() for part in line.split("|")] for line in
+          (FIXTURES / "touch-counts.txt").read_text(encoding="utf-8").splitlines() if not line.startswith("#")]
+
+
+@pytest.mark.parametrize("count, rows", [(n, rows) for n, _, rows in COUNTS], ids=[case for _, case, _ in COUNTS])
+def test_touches_are_counted_by_the_rule_the_wait_counts_by(tmp_path, count, rows):
+    # The C# wait is held to the same rows (WriteLickTouchesTests.cs): a touch starts minTouchGapMs or more after the last
+    # contact's end, and an event stamped late or early keeps its place in the file and moves no other
+    spout_touch.path(tmp_path).write_text("device,harpTime,value\n" + "".join(
+        f"{LEFT},{row[1:]},{int(row[0] == '+')}\n" for row in rows.split()), encoding="utf-8")
+    found = spout_touch.read(tmp_path)
+    assert LIMITS["spoutTouch"]["minTouchGapMs"] == 100, "the rows are written for it"
+    assert _judge(found)[LEFT][1]["touches"] == int(count)
+
+
+@pytest.mark.parametrize("by", [1.0977, -1.1, -50, 9000])
+@pytest.mark.parametrize("torn", range(len(CLEAN)))
+def test_a_row_stamped_late_or_early_does_not_fail_a_good_rig(tmp_path, torn, by):
+    rows = sorted(CLEAN, key=lambda r: r[1])
+    body = "".join(f"{d},{t + (by if i == torn else 0):.6f},{v}\n" for i, (d, t, v) in enumerate(rows))
+    spout_touch.path(tmp_path).write_text("device,harpTime,value\n" + body, encoding="utf-8")
+    assert [(why, out["touches"]) for why, out in _judge(spout_touch.read(tmp_path)).values()] == [("", 5)] * 2
+
+
+def test_an_echo_and_its_bounces_are_not_touches():
+    # The gap is held over every contact, echoes among them, as the wait holds it: what bounces after an echo is no touch
+    rows = _echoing(LEFT, RIGHT, lag_s=0.0143) + _touches(RIGHT, [t + 0.08 for t in FIVE], hold=0.01)
+    found = {n: lick_crosstalk.contacts(sorted((t, v) for d, t, v in rows if d == n)) for n in SPOUTS}
+    assert (_judge(found)[RIGHT][1]["touches"], _judge(found)[RIGHT][1]["linked"]) == (0, 5)
