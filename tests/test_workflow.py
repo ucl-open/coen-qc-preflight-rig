@@ -381,6 +381,7 @@ def test_each_check_of_the_lick_detectors_writes_the_spouts_touches_for_the_wate
     assert (settings["LeftName"], settings["RightName"]) == ("LicketySplit-Left", "LicketySplit-Right")
     limits = yaml.safe_load((ROOT / "config" / "thresholds.yml").read_text(encoding="utf-8"))["spoutTouch"]
     assert int(settings["MinTouches"]) == limits["minTouches"], "the wait ends at what the judge needs"
+    assert float(settings["MinTouchGapMs"]) == limits["minTouchGapMs"], "a touch is counted as the judge counts it"
     assert float(settings["MaxSeconds"]) == 55, "the longest wait, its file still written inside the check's 60 s part deadline"
     (path,) = [a for a, b, label in inner_edges if b == feeds["Source3"]]
     assert inner[path].get(XSI) == "Format" and inner[path].findtext(W + "Format") == "{0}" + spout_touch.FILE
