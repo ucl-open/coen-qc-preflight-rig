@@ -64,15 +64,18 @@ lickCrosstalk: { windowMs: 20, minCoupled: 20, minRatio: 4, minShareCoupled: 4, 
 # no mouse, the person at the rig touches each spout in turn, and the check waits until each has minTouches contacts
 # (src\dome.bonsai and src\arena.bonsai SpoutTouches: their MinTouches is this one, and MaxSeconds beside it, 55 s, is
 # the longest wait; tests\test_workflow.py holds them so). A detector's onset tied to another's (within 2 ticks,
-# lickCrosstalk's ties), or
-# coupled to the other's contact (lickCrosstalk's windowMs, inside it), is linked: a person touching one spout at a time
-# makes none, so maxLinked 0. In the first 2 minutes of B2's first runs on 22 and 23 Dec 2026, 47 right onsets were
+# lickCrosstalk's ties), or coupled to the other's contact (lickCrosstalk's windowMs after its onset, whether or not it
+# still lasts: B2's weak bridge echoed 5 to 15 ms later, after a short tap has ended), is linked: a person touching one
+# spout at a time makes none, so maxLinked 0. In the first 2 minutes of B2's first runs on 22 and 23 Dec 2026, 47 right onsets were
 # coupled to its 68 left contacts and 23 to its 23: at 47 in 68, 5 touches on the left all pass unlinked about 1 time in
 # 350. Its other onsets are its own touches: minTouches or more, else the spout was not touched or its detector reads no
 # contact. First guesses, to be set from rig runs.
-# minTouchGapMs: a contact counts as a touch only if it starts at least this long after the last counted one on that
-# spout, so one touch bouncing is one (SpoutTouches' MinTouchGapMs is this one too; every contact is still held to
-# maxLinked). UNTUNED: 100 is a guess until a real rig's LickTouches.csv is looked at for how long a fingertip bounces.
+# minTouchGapMs: a contact counts as a touch only if it starts at least this long after the last contact on that spout
+# ended, so one touch is one however long it is held, chatters, or bounces at release (from the last counted onset, a
+# 0.6 s chattering contact had counted 6). SpoutTouches' MinTouchGapMs is this one too, and
+# tests\fixtures\touch-counts.txt holds both to one count; every contact is still held to maxLinked. UNTUNED: 100 is a
+# guess until a real rig's LickTouches.csv is looked at for the clear times inside one fingertip touch, against those
+# between two.
 spoutTouch: { minTouches: 5, minTouchGapMs: 100, maxLinked: 0 }
 # camera: frames per second over the frequency of the trigger whose wiring line (CameraTrigger) names the camera; a
 # PylonCamera no line names runs free, held to freeRunningRateFraction of its pfsPath's AcquisitionFrameRate.

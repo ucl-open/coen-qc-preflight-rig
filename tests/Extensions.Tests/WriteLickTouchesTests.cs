@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reactive.Linq;
@@ -22,12 +23,12 @@ public class WriteLickTouchesTests
         public double Seconds;
     }
 
-    static Result Run(double maxSeconds, Action<Subject<HarpMessage>, Subject<HarpMessage>> send)
+    static Result Run(double maxSeconds, Action<Subject<HarpMessage>, Subject<HarpMessage>> send, int minTouches = 5)
     {
         var file = Path.Combine(Path.GetTempPath(), "LickTouches-" + Guid.NewGuid().ToString("N") + ".csv");
         var left = new Subject<HarpMessage>();
         var right = new Subject<HarpMessage>();
-        var writer = new WriteLickTouches { FileName = file, MaxSeconds = maxSeconds };
+        var writer = new WriteLickTouches { FileName = file, MaxSeconds = maxSeconds, MinTouches = minTouches };
         var clock = Stopwatch.StartNew();
         var result = writer.Process(left, right).ToList().Timeout(TimeSpan.FromSeconds(10)).Replay();
         result.Connect();
@@ -116,18 +117,37 @@ public class WriteLickTouchesTests
         Assert.AreEqual(20, got.Text.Split('\n').Count(r => r.StartsWith("LicketySplit-")), "every bounce is still written");
     }
 
-    [TestMethod]
-    public void TheGapIsFromTheLastCountedContactAndOneToTheTickCounts()
+    /// <summary>The left spout's last count of its events, "+100.5" on and "-100.58" off, none too many to count.</summary>
+    static string Counted(string events)
     {
-        var got = Run(0.3, (left, right) =>
+        return Run(0.3, (left, right) =>
         {
-            foreach (var at in new[] { 1000.0, 1000.06, 1000.1, 1000.16, 1000.2 })  // 100 ms: 3125 ticks
-            {
-                left.OnNext(HarpMessage.FromByte(32, at, MessageType.Event, 1));
-                left.OnNext(HarpMessage.FromByte(32, at + 0.01, MessageType.Event, 0));
-            }
-        });
-        Assert.AreEqual("LicketySplit-Left 3/5,LicketySplit-Right 0/5", got.Counts.Last());
+            foreach (var e in events.Split(' '))
+                left.OnNext(HarpMessage.FromByte(32, double.Parse(e.Substring(1), CultureInfo.InvariantCulture), MessageType.Event, (byte)(e[0] == '+' ? 1 : 0)));
+        }, 99).Counts.Last().Split(',')[0];
+    }
+
+    [TestMethod]
+    public void TouchesAreCountedByTheRuleTheJudgeCountsBy()
+    {
+        // tests\test_spout_touch.py holds the judge to the same rows
+        var fixture = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "touch-counts.txt");
+        foreach (var line in File.ReadAllLines(fixture).Where(l => !l.StartsWith("#")))
+        {
+            var part = line.Split('|').Select(p => p.Trim()).ToArray();
+            Assert.AreEqual("LicketySplit-Left " + part[0] + "/99", Counted(part[2]), part[1]);
+        }
+    }
+
+    [TestMethod]
+    public void AGapToTheTickCountsHoweverItsFloatFalls()
+    {
+        // 3125 ticks of 32 us are 100 ms, but these two times' difference as doubles is less
+        double off = HarpMessage.FromByte(32, 1000.032, MessageType.Event, 0).GetTimestamp();
+        double on = HarpMessage.FromByte(32, 1000.132, MessageType.Event, 1).GetTimestamp();
+        Assert.IsTrue(on - off < 0.1 && on - off > 0.1 - 1e-9, "the case this test is for: " + (on - off).ToString("R"));
+        Assert.AreEqual("LicketySplit-Left 2/99", Counted("+1000 -1000.032 +1000.132"));
+        Assert.AreEqual("LicketySplit-Left 1/99", Counted("+1000 -1000.032 +1000.131968"), "a tick under");
     }
 
     [TestMethod]

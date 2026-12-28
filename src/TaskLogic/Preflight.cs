@@ -343,8 +343,8 @@ public class TakeFor
 /// far as text, "LicketySplit-Left 1/5,LicketySplit-Right 0/5", at subscription and at each contact up to MinTouches: the
 /// touches metric, by which the Preflight page asks for those still owed. The person at the rig touches each spout in
 /// turn: a touch on one that also registers on the other is water or a wire bridging them. A contact here is
-/// spout_touch's (a detector's bits from all clear to any set, MinTouchGapMs or more after the last
-/// counted), a bridged one among them: which came with one on the other spout is the judge's (coen_qc_preflight_rig.spout_touch). Bonsai measures.
+/// spout_touch's (a detector's bits from all clear to any set, MinTouchGapMs or more after the
+/// last contact ended, a torn timestamp aside; tests\fixtures\touch-counts.txt holds both to one count), a bridged one among them: which came with one on the other spout is the judge's (coen_qc_preflight_rig.spout_touch). Bonsai measures.
 /// </summary>
 [Combinator]
 [WorkflowElementCategory(ElementCategory.Combinator)]
@@ -366,7 +366,7 @@ public class WriteLickTouches
     [Description("The contacts each detector needs for the wait to end: config\\thresholds.yml's spoutTouch minTouches, which the judge holds each spout to.")]
     public int MinTouches { get; set; }
 
-    [Description("A contact counts only if it starts at least this long after the last counted one on its spout, ms, so one touch bouncing is one: config\\thresholds.yml's spoutTouch minTouchGapMs, by which the judge counts too.")]
+    [Description("A contact counts only if it starts at least this long after the last one on its spout ended, ms, so one touch chattering, or bouncing at release, is one: config\\thresholds.yml's spoutTouch minTouchGapMs, by which the judge counts too.")]
     public double MinTouchGapMs { get; set; }
 
     [Description("The longest wait for them, seconds from the check's start; inside the check's 60 s part deadline, so what came is still written and judged.")]
@@ -389,7 +389,32 @@ public class WriteLickTouches
         public string Name;
         public bool Touching;
         public int Contacts;
-        public double LastCounted = double.NegativeInfinity;
+        public double On = double.NegativeInfinity, Off = double.NegativeInfinity;  // the last contact's
+        double since;  // what the last contact's gap ran from
+        bool counted;
+
+        /// <summary>One LickState event taken: true when Contacts changed. The board sends its events in order, so a time
+        /// later than a later event's is torn (1.0977 s ahead): a torn end is not used, the gap running from that contact's
+        /// onset; a torn onset is its next event's time, and is counted no more if that is inside the gap.</summary>
+        public bool Take(bool touched, double at, double gap, int needed)
+        {
+            var before = Contacts;
+            if (touched && !Touching)
+            {
+                since = Off < at ? Off : On;
+                On = at;
+                counted = at - since >= gap && Contacts < needed;
+                if (counted) Contacts++;
+            }
+            else if (Touching)
+            {
+                On = Math.Min(On, at);
+                if (counted && On - since < gap) { counted = false; Contacts--; }
+                if (!touched) Off = at;
+            }
+            Touching = touched;
+            return Contacts != before;
+        }
     }
 
     public IObservable<string> Process(IObservable<Bonsai.Harp.HarpMessage> left, IObservable<Bonsai.Harp.HarpMessage> right)
@@ -427,11 +452,7 @@ public class WriteLickTouches
                 {
                     if (ended) return;
                     rows.Add(row);
-                    var began = value != 0 && !spout.Touching;
-                    spout.Touching = value != 0;
-                    if (!began || at - spout.LastCounted < gap || spout.Contacts >= needed) return;
-                    spout.LastCounted = at;
-                    spout.Contacts++;
+                    if (!spout.Take(value != 0, at, gap, needed)) return;
                     report();
                     if (spouts.All(s => s.Contacts >= needed))  // in place of the longest wait
                         end.Disposable = Observable.Timer(TimeSpan.FromSeconds(SettleSeconds)).Subscribe(finish);
