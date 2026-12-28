@@ -313,7 +313,7 @@ COUNTS = [[part.strip() for part in line.split("|")] for line in
 @pytest.mark.parametrize("count, rows", [(n, rows) for n, _, rows in COUNTS], ids=[case for _, case, _ in COUNTS])
 def test_touches_are_counted_by_the_rule_the_wait_counts_by(tmp_path, count, rows):
     # The C# wait is held to the same rows (WriteLickTouchesTests.cs): a touch starts minTouchGapMs or more after the last
-    # contact's end, and an event stamped late keeps its place in the file
+    # contact's end, and an event stamped late or early keeps its place in the file and moves no other
     spout_touch.path(tmp_path).write_text("device,harpTime,value\n" + "".join(
         f"{LEFT},{row[1:]},{int(row[0] == '+')}\n" for row in rows.split()), encoding="utf-8")
     found = spout_touch.read(tmp_path)
@@ -321,10 +321,11 @@ def test_touches_are_counted_by_the_rule_the_wait_counts_by(tmp_path, count, row
     assert _judge(found)[LEFT][1]["touches"] == int(count)
 
 
+@pytest.mark.parametrize("by", [1.0977, -1.1, -50, 9000])
 @pytest.mark.parametrize("torn", range(len(CLEAN)))
-def test_a_row_stamped_late_does_not_fail_a_good_rig(tmp_path, torn):
+def test_a_row_stamped_late_or_early_does_not_fail_a_good_rig(tmp_path, torn, by):
     rows = sorted(CLEAN, key=lambda r: r[1])
-    body = "".join(f"{d},{t + (1.0977 if i == torn else 0):.6f},{v}\n" for i, (d, t, v) in enumerate(rows))
+    body = "".join(f"{d},{t + (by if i == torn else 0):.6f},{v}\n" for i, (d, t, v) in enumerate(rows))
     spout_touch.path(tmp_path).write_text("device,harpTime,value\n" + body, encoding="utf-8")
     assert [(why, out["touches"]) for why, out in _judge(spout_touch.read(tmp_path)).values()] == [("", 5)] * 2
 

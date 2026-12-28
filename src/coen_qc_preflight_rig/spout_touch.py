@@ -13,7 +13,7 @@ after its onset, whether or not it still lasts, as a weak bridge's echo can come
 than `maxLinked` linked onsets fail both detectors of the pair as bridged, the one driven and the one driving it; a
 detector's other onsets are its own touches, `minTouches` or more needed, or the spout was not touched or its detector
 reads no contact. An onset less than `minTouchGapMs` after the spout's last contact ended is the same touch bouncing. A
-row stamped late (a board's torn timestamp, 1.0977 s ahead) keeps its place in the file. A retest of
+row whose time is garbled, late (a board's torn timestamp, 1.0977 s ahead) or early, keeps its place in the file. A retest of
 one detector needs the other spouts touched too, as its bridge shows only then, and fails on a bridge that shows on a
 detector it does not judge: that one's entry in the record, from an earlier check, would not say it.
 """
@@ -23,7 +23,7 @@ from pathlib import Path
 
 import numpy as np
 
-from coen_qc_preflight_rig.lick_crosstalk import TIE_TICKS, TICK_S, Contacts, contacts, coupled_mask, tied
+from coen_qc_preflight_rig.lick_crosstalk import TIE_TICKS, TICK_S, Contacts, contacts, coupled_mask, in_order, tied
 
 FILE = "LickTouches.csv"
 COLUMNS = ("device", "harpTime", "value")
@@ -35,21 +35,22 @@ def path(check: Path) -> Path:
 
 def read(check: Path) -> dict[str, Contacts] | None:
     """Each detector's contacts in the check's LickTouches.csv; None with no file. A detector with no rows has no
-    contacts. Its rows are in the order its board sent them, so one stamped later than a row after it is torn: it is taken
-    at that row's time, never sorted past it."""
+    contacts. Its rows are in the order its board sent them, so one out of time order (lick_crosstalk.in_time_order) is
+    garbled, late or early: its state still counts, at the time of the next row in order (the last's after it)."""
     if not path(check).is_file():
         return None
     events: dict[str, list[tuple[float, int]]] = {}
     with open(path(check), newline="", encoding="utf-8-sig") as f:
         for row in csv.DictReader(f):
             events.setdefault(row["device"], []).append((float(row["harpTime"]), int(row["value"])))
-    return {name: contacts([(min(t, after), value) for (t, value), after in zip(rows, _earliest_after(rows))])
-            for name, rows in events.items()}
+    return {name: contacts(_ordered(rows)) for name, rows in events.items()}
 
 
-def _earliest_after(rows: list[tuple[float, int]]) -> np.ndarray:
-    """The earliest time of each row and those after it."""
-    return np.minimum.accumulate([t for t, _ in rows[::-1]])[::-1]
+def _ordered(rows: list[tuple[float, int]]) -> list[tuple[float, int]]:
+    """The rows with each garbled time replaced (read), no other row's moved. As Preflight.cs WriteLickTouches does."""
+    kept = in_order([t for t, _ in rows])
+    taken = np.searchsorted(kept, np.arange(len(rows))).clip(max=len(kept) - 1)
+    return [(rows[kept[k]][0], value) for k, (_, value) in zip(taken, rows)]
 
 
 def _said(touches: int) -> str:
@@ -58,7 +59,7 @@ def _said(touches: int) -> str:
 
 def touches(c: Contacts, gap_ms: float) -> np.ndarray:
     """Which contacts are touches, a mask: those starting at least gap_ms after the contact before ended, so one chattering
-    or bouncing at release is one. An end not before the next onset is a torn row's (read), so that gap runs from its
+    or bouncing at release is one. An end not before the next onset is a garbled row's (read), so that gap runs from its
     contact's onset. As Preflight.cs WriteLickTouches counts, half a tick under included."""
     since = np.where(c.off[:-1] < c.on[1:], c.off[:-1], c.on[:-1])
     return np.r_[True, c.on[1:] - since >= gap_ms / 1000 - TICK_S / 2][:len(c.on)]

@@ -108,8 +108,13 @@ def in_time_order(events: list[tuple[float, int]]) -> list[tuple[float, int]]:
     would drop every real event after one stamped hours ahead. The longest subsequence drops the stray event either way.
     A stray event whose time happens to fall between its neighbours', or the last event stamped later, cannot be told
     from a real one and is kept."""
-    tails, ends, before = [], [], [-1] * len(events)  # tails[k]: the least last time of an in-order k + 1 events
-    for i, (t, _) in enumerate(events):
+    return [events[i] for i in in_order([t for t, _ in events])]
+
+
+def in_order(times: list[float]) -> list[int]:
+    """Where in_time_order's events are among theirs, by their times."""
+    tails, ends, before = [], [], [-1] * len(times)  # tails[k]: the least last time of an in-order k + 1 events
+    for i, t in enumerate(times):
         k = bisect_right(tails, t)
         before[i] = ends[k - 1] if k else -1
         if k == len(tails):
@@ -119,7 +124,7 @@ def in_time_order(events: list[tuple[float, int]]) -> list[tuple[float, int]]:
             tails[k], ends[k] = t, i
     keep, i = [], ends[-1] if ends else -1
     while i >= 0:
-        keep.append(events[i])
+        keep.append(i)
         i = before[i]
     return keep[::-1]
 
