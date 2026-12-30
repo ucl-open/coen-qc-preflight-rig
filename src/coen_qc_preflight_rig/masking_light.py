@@ -6,7 +6,7 @@ MaskingLight.csv, `seconds,half,on,mean`: dark, lit, dark, lit... dark, half by 
 halves on both sides of it, so a slow drift of the room's light is not taken for it: its rise is its mean level less
 theirs. The first `settleMs` of each half is left out (on BLUE-OPTO-2 the camera saw the light about 60 ms after the
 line rose and lost it about 165 ms after it fell). Every flash must rise by `minRise` or more: a light that stays on, or
-never comes on, rises by none. While `fails` is false (minRise not yet set from a rig) it is recorded and fails nothing.
+never comes on, rises by none.
 """
 
 import csv
@@ -51,14 +51,6 @@ HALF_SECONDS, HALVES = 0.6, 11  # MaskingLightFlashes' (tests hold them equal)
 
 
 def verdict(check: Path, limits: dict) -> tuple[str, dict]:
-    """Why the light failed the camera (seen), or "" while the limits' `fails` is false, with what was seen (`why` kept in it then)."""
-    why, found = seen(check, limits)
-    if why and not limits["fails"]:
-        return "", {"maskingLight": {**found.get("maskingLight", {}), "why": why}}
-    return why, found
-
-
-def seen(check: Path, limits: dict) -> tuple[str, dict]:
     """("", what was seen) when every flash brightened the camera's picture, else why not. What was seen: `maskingLight`,
     with `seen` of `flashes`, each flash's `rises` and the `dark` level, in grey levels of 255."""
     found = levels(check, limits["settleMs"])
@@ -68,10 +60,10 @@ def seen(check: Path, limits: dict) -> tuple[str, dict]:
         return "the masking light was not seen: the camera sent no frames for part of its flashes", {}
     level = [m for _, m in found]
     rises = [level[k] - (level[k - 1] + level[k + 1]) / 2 for k in range(1, len(level), 2)]
-    count = sum(r >= limits["minRise"] for r in rises)
-    out = {"maskingLight": {"seen": count, "flashes": len(rises), "rises": [round(r, 3) for r in rises],
+    seen = sum(r >= limits["minRise"] for r in rises)
+    out = {"maskingLight": {"seen": seen, "flashes": len(rises), "rises": [round(r, 3) for r in rises],
                             "dark": round(float(np.mean(level[::2])), 3)}}
-    if count == len(rises):
+    if seen == len(rises):
         return "", out
-    return (f"the masking light was seen in {count} of {len(rises)} flashes: check its power and its cable to the board's "
+    return (f"the masking light was seen in {seen} of {len(rises)} flashes: check its power and its cable to the board's "
             f"{LINE} line, and that nothing covers the camera"), out
