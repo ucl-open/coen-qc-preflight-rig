@@ -80,6 +80,11 @@ spoutTouch: { minTouches: 5, minTouchGapMs: 100, maxLinked: 0 }
 # camera: frames per second over the frequency of the trigger whose wiring line (CameraTrigger) names the camera; a
 # PylonCamera no line names runs free, held to freeRunningRateFraction of its pfsPath's AcquisitionFrameRate.
 camera: { minRateFraction: 0.98, freeRunningRateFraction: 0.90 }
+# maskingLight: the masking light flashed 5 times for the Zapit camera, judged by coen_qc_preflight_rig.masking_light on the
+# check's MaskingLight.csv: settleMs of each 600 ms half left out; minRise, how much brighter (mean grey level of 255)
+# every flash must be than the dark on both sides of it. UNTUNED, so fails is false: the
+# check records what the camera saw and fails nothing. Set minRise from BLUE-OPTO-1 and -2's first checks, then fails true.
+maskingLight: { settleMs: 250, minRise: 0.3, fails: false }
 # speakerArray: heard by the microphone, no person asked (Pip, 13 Dec 2026), judged by coen_qc_preflight_rig.speakers on
 # the check's SpeakerArray.wav (src\dome.bonsai SpeakerRecording): each rig.yml speaker's burst in its own slot.
 # bandHz: where the bursts' 8 kHz tone is measured. minAboveFloorDb: a burst's band level over the room's, measured in the

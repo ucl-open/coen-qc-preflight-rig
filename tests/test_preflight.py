@@ -63,14 +63,16 @@ def test_a_wrong_device_entry_is_refused(tmp_path):
 
 
 def _raw(check, rows):
-    """A check's folder: its raw.csv rows, with a projector's timing and the spouts' touches that pass
-    (test_projector_timing and test_spout_touch test them)."""
+    """A check's folder: its raw.csv rows, with a projector's timing, the spouts' touches and the masking light's
+    flashes that pass (test_projector_timing, test_spout_touch and test_masking_light test them)."""
+    from test_masking_light import write_good as flashed
     from test_projector_timing import write_good
     from test_spout_touch import write_good as touched
 
     check.mkdir(parents=True, exist_ok=True)
     write_good(check)
     touched(check)
+    flashed(check)
     judge.raw_path(check).write_text("device,measure,value,detail\n" + "".join(",".join(r) + "\n" for r in rows), encoding="utf-8")
     return check
 

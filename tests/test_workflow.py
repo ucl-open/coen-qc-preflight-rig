@@ -269,9 +269,12 @@ def test_the_dome_opens_the_zapit_camera_with_lib_s_zapit_camera_view():
     view = at[ZAPIT_CAMERA_VIEW]
     assert at[lint.PREFLIGHT_CHECKS] < view < at["LiveView"]
     assert not [e for e in edges if view in e[:2]]
-    # The preflight neither opens the camera for a task nor reads or declares any of its subjects.
+    # The preflight neither opens the camera for a task nor declares any of its subjects, and reads its frames alone, after
+    # it, for the masking light; ZapitTriggerLine is the Behavior board's line, not the camera's or the Zapit card's.
     assert "ConnectForTaskZapitDaq" not in wf.text
-    assert not [n for n in wf.root.iter(W + "Expression") if (n.findtext(W + "Name") or "").startswith(("Camera-Zapit", "Zapit"))]
+    zapit = [n.findtext(W + "Name") for n in wf.root.iter(W + "Expression") if (n.findtext(W + "Name") or "").startswith(("Camera-Zapit", "Zapit"))]
+    assert zapit == ["ZapitTriggerLine", "Camera-Zapit.Data", "ZapitTriggerLine"]
+    assert view < at["MaskingLightTest"] < at["LiveView"]
 
 
 @pytest.mark.parametrize("name", ["bbox.bonsai", "arena.bonsai"])
@@ -358,7 +361,7 @@ def test_the_projector_s_timing_is_the_check_s_projectortiming_csv():
     seconds = float(inner[writer].find(W + "Combinator").findtext(P1 + "RecordSeconds"))
     assert sum(got.values()) / 240 + 0.2 < seconds <= 10
 
-PART_KINDS = {"dome.bonsai": "licketySplit,microphone,speakerArray,projector", "bbox.bonsai": "",
+PART_KINDS = {"dome.bonsai": "licketySplit,camera,microphone,speakerArray,projector", "bbox.bonsai": "",
               "arena.bonsai": "licketySplit,ledArena"}
 
 
@@ -468,7 +471,8 @@ def test_checks_folder_is_a_launch_property_into_the_check_and_part_kinds_names_
 
 
 
-BY_HAND = {"SyncSquare": "ProjectorTiming", "WhiteField": "WhiteField", "PlaySpeakers": "SpeakerTest"}
+BY_HAND = {"SyncSquare": "ProjectorTiming", "WhiteField": "WhiteField", "PlaySpeakers": "SpeakerTest",
+           "MaskingLight": "MaskingLight"}
 
 
 def test_the_dome_s_by_hand_commands():
@@ -480,7 +484,7 @@ def test_the_dome_s_by_hand_commands():
     assert declared == [("DomePreflight", n) for n in BY_HAND]
     assert all(c.findtext(lint.CONTROL + "Description") for c in wf.root.iter(lint.CONTROL + "Command"))
     sends = {"SyncSquare": ("p1:SyncSquareLevel", "SyncSquare"), "PlaySpeakers": ("p1:PlaySpeakers", "StimulusSounds"),
-             "WhiteField": ("p1:WhiteFieldFrames", None)}
+             "WhiteField": ("p1:WhiteFieldFrames", None), "MaskingLight": ("p1:MaskingLightWrites", "BehaviorBoard-Main.Commands")}
     for command, group_name in BY_HAND.items():
         _, nodes, edges = _group(wf, group_name)
         names = [n.findtext(W + "Name") for n in nodes]
@@ -497,7 +501,7 @@ def test_the_dome_s_by_hand_commands():
         if subject:
             assert [(nodes[b].get(XSI), names[b]) for a, b, _ in edges if a == handler] == [("MulticastSubject", subject)]
     cs = (ROOT / "src" / "TaskLogic" / "Preflight.cs").read_text(encoding="utf-8")
-    for name in ("SyncSquareLevel", "PlaySpeakers"):
+    for name in ("SyncSquareLevel", "PlaySpeakers", "MaskingLightWrites"):
         body = cs.split(f"public class {name}")[1].split("\n}\n")[0]
         assert "OnCompleted" not in body, f"{name} must never complete"
     # PlaySpeakers plays the check's own bursts (TestSounds, -30 dBFS, SpeakerBuffer's -1 dBFS stop) by rig.yml's names.
@@ -505,6 +509,12 @@ def test_the_dome_s_by_hand_commands():
     names = [n.findtext(W + "Name") for n in nodes]
     (play,) = [i for i, n in enumerate(nodes) if _combinator(n) == "p1:PlaySpeakers"]
     assert {label: names[a] for a, b, label in edges if b == play if label != "Source1"} == {"Source2": "SpeakerNames", "Source3": "TestSounds"}
+    # The masking light is on the line rig.yml's wiring calls ZapitTrigger, for a minute at most, and a check puts it out.
+    _, nodes, edges = _group(wf, "MaskingLight")
+    names = [n.findtext(W + "Name") for n in nodes]
+    (writes,) = [i for i, n in enumerate(nodes) if _combinator(n) == "p1:MaskingLightWrites"]
+    assert {label: names[a] for a, b, label in edges if b == writes if label != "Source1"} == {"Source2": "ZapitTriggerLine", "Source3": "CheckStarted"}
+    assert nodes[writes].find(W + "Combinator").findtext(P1 + "OnMs") == "60000"
     for name in ("bbox.bonsai", "arena.bonsai"):
         assert "orcl:DeclareControls" not in lint.Workflow(ROOT, name).text
-        assert not {"SyncSquare", "WhiteField", "PlaySpeakers"} & {n for _, k, n in lint.control_declarations(lint.Workflow(ROOT, name)) if k == "command"}
+        assert not set(BY_HAND) & {n for _, k, n in lint.control_declarations(lint.Workflow(ROOT, name)) if k == "command"}
