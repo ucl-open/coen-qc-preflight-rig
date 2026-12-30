@@ -10,7 +10,7 @@ from coen_qc_preflight_rig import judge, masking_light, rig
 
 ROOT = Path(__file__).parents[1]
 FIXTURES = ROOT / "tests" / "fixtures"
-LIMITS = yaml.safe_load((ROOT / "config" / "thresholds.yml").read_text(encoding="utf-8"))["maskingLight"] | {"fails": True}
+LIMITS = yaml.safe_load((ROOT / "config" / "thresholds.yml").read_text(encoding="utf-8"))["maskingLight"]
 HALF, HALVES = masking_light.HALF_SECONDS, masking_light.HALVES
 
 
@@ -64,16 +64,14 @@ def test_only_a_rig_whose_wiring_has_the_line_is_held_to_it(tmp_path):
 def test_the_zapit_camera_fails_when_its_light_is_not_seen(tmp_path):
     from test_preflight import THRESHOLDS, _raw
 
-    limits = tmp_path / "thresholds.yml"
-    limits.write_text(yaml.safe_dump(yaml.safe_load(THRESHOLDS.read_text(encoding="utf-8")) | {"maskingLight": LIMITS}), encoding="utf-8")
     check = _raw(tmp_path, [("Camera-Zapit", "frames", "300", ""), ("Camera-Zapit", "seconds", "10", "")])
-    judged = lambda: judge.judge(FIXTURES / "BLUE-OPTO-2.yml", check, limits, "BLUE-OPTO-2", "abc", ["Camera-Zapit"])  # noqa: E731
+    judged = lambda: judge.judge(FIXTURES / "BLUE-OPTO-2.yml", check, THRESHOLDS, "BLUE-OPTO-2", "abc", ["Camera-Zapit"])  # noqa: E731
     assert judged()["passed"] and judged()["devices"][0]["maskingLight"]["seen"] == 5
     write(check, lambda k: 0.0)
     assert not judged()["passed"] and "seen in 0 of 5 flashes" in judged()["devices"][0]["why"]
 
 
-def test_a_threshold_not_yet_set_records_the_light_and_fails_nothing(tmp_path):
-    write(tmp_path, lambda k: 0.0)
-    why, found = masking_light.verdict(tmp_path, LIMITS | {"fails": False})
-    assert why == "" and found["maskingLight"]["seen"] == 0 and "0 of 5 flashes" in found["maskingLight"]["why"]
+def test_blue_opto_2_s_first_check_passes():
+    """The file its workflow wrote, 30 Dec 2026, no mouse: the light seen late on, later off."""
+    why, found = masking_light.verdict(FIXTURES / "BLUE-OPTO-2-masking-light", LIMITS)
+    assert why == "" and found["maskingLight"] == {"seen": 5, "flashes": 5, "rises": [1.048, 1.205, 1.15, 1.145, 1.165], "dark": 41.714}
