@@ -16,10 +16,11 @@ using CoenRigs.Core;
 using CoenRigs.Devices;
 using CoenRigs.Rigs;
 using CoenRigs.Video;
+using Harp.Behavior;
 using OpenCV.Net;
 
 // What only the preflight does, beside the lab's pieces (the rig list) and its check (CoenRigs.Devices PreflightChecks):
-// never a device opened here (Pip, 16 Nov 2026): the projector's timing recorded (the sync square's pattern sent into lib-coen-rigs' SyncSquare, and its frame rows and the photodiode's events written), the LED arena's tiles lit one by one for its camera (each frame sent into the arena piece's Commands, what the camera saw written), the spouts' touches written for the water bridge check, and the dome's by-hand commands (SyncSquare, WhiteField, PlaySpeakers), each dropped while a check runs. C# 5: no interpolation, no ?. and no property initialisers. Bonsai measures: nothing here judges a device; coen_qc_preflight_rig.judge does.
+// never a device opened here (Pip, 16 Nov 2026): the projector's timing recorded (the sync square's pattern sent into lib-coen-rigs' SyncSquare, and its frame rows and the photodiode's events written), the LED arena's tiles lit one by one for its camera (each frame sent into the arena piece's Commands, what the camera saw written), the spouts' touches written for the water bridge check, the masking light flashed for the Zapit camera, and the dome's by-hand commands (SyncSquare, WhiteField, PlaySpeakers, MaskingLight), each dropped while a check runs. C# 5: no interpolation, no ?. and no property initialisers. Bonsai measures: nothing here judges a device; coen_qc_preflight_rig.judge does.
 
 static class Preflight
 {
@@ -33,7 +34,7 @@ static class Preflight
 }
 
 /// <summary>
-/// A by-hand command (SyncSquare, WhiteField, PlaySpeakers) passed on only while no check runs: the check metric's
+/// A by-hand command (SyncSquare, WhiteField, PlaySpeakers, MaskingLight) passed on only while no check runs: the check metric's
 /// latest state (CheckEvents, PreflightChecks') says running &lt;Id&gt; from a check's start until done &lt;Id&gt;. A command
 /// while one runs is dropped with a stderr line, as a stray Check is, so nothing by hand ever changes what a check
 /// measures.
@@ -166,6 +167,165 @@ public class PlaySpeakers
                 foreach (var name in chosen) observer.OnNext(each[Array.IndexOf(all, name)]);
             }, observer.OnError);
             return new CompositeDisposable(named, made, played);
+        });
+    }
+}
+
+/// <summary>
+/// The MaskingLight command's writes to the Behavior board: the masking light is lit by the ZapitTrigger line (DO3; seen
+/// on BLUE-OPTO-2's Zapit camera, 30 Dec 2026). on: the line low, its pulse width OnMs, then high, so the board itself
+/// puts the light out after OnMs whatever happens to this workflow; on again starts the time again. off, or a check
+/// starting while it is on: the line low. At a check of the Zapit camera, the check's flashes (MaskingLightFlashes),
+/// each write's pulse width two halves long, so the board ends one the workflow does not. Nothing here opens the Zapit card, so the line fires no laser. Any other
+/// text, or a rig whose wiring has no ZapitTrigger, is dropped with a stderr line. A task sets the line's width for
+/// itself at Start. Never completes, so the board's Commands never do.
+/// </summary>
+[Combinator]
+[WorkflowElementCategory(ElementCategory.Combinator)]
+[Description("The MaskingLight command's writes to the Behavior board: on raises the ZapitTrigger line for OnMs, timed by the board; off, or a check starting, lowers it; a check of the Zapit camera flashes it (MaskingLightFlashes). Never completes. Inputs: the command (MaskingLight), the line (ZapitTriggerLine), the checks (CheckStarted).")]
+public class MaskingLightWrites
+{
+    public MaskingLightWrites()
+    {
+        OnMs = 60000;
+    }
+
+    [Description("How long the light stays on, in ms, timed by the board (1 to 65535).")]
+    public int OnMs { get; set; }
+
+    public IObservable<HarpMessage> Process(IObservable<string> commands, IObservable<DigitalOutputs> lines, IObservable<CheckStarted> checks)
+    {
+        return Observable.Create<HarpMessage>(observer =>
+        {
+            var gate = new object();
+            var line = DigitalOutputs.None;
+            var on = false;
+            var wired = lines.Subscribe(l => { lock (gate) line = l; }, observer.OnError, () => { });
+            var set = commands.Subscribe(text =>
+            {
+                var state = (text ?? string.Empty).Trim();
+                lock (gate)
+                {
+                    if (state != "on" && state != "off") Preflight.Drop("MaskingLight", text, "give on or off");
+                    else if (line == DigitalOutputs.None) Preflight.Drop("MaskingLight", text, "rig.yml's wiring has no ZapitTrigger");
+                    else
+                    {
+                        on = state == "on";
+                        observer.OnNext(ZapitTriggerLineWrites.LineMessage(line, false));
+                        if (!on) return;
+                        observer.OnNext(PulseLines.WidthWrite(line, OnMs));
+                        observer.OnNext(ZapitTriggerLineWrites.LineMessage(line, true));
+                    }
+                }
+            }, observer.OnError);
+            var flashes = new SerialDisposable();
+            var started = checks.Subscribe(check =>
+            {
+                DigitalOutputs lit;
+                lock (gate)
+                {
+                    if (on) observer.OnNext(ZapitTriggerLineWrites.LineMessage(line, false));
+                    on = false;
+                    lit = line;
+                }
+                if (!MaskingLightFlashes.At(check, lit)) return;
+                flashes.Disposable = MaskingLightFlashes.Halves().Subscribe(half =>
+                {
+                    lock (gate)
+                    {
+                        if (half == 0) observer.OnNext(PulseLines.WidthWrite(lit, (int)(2000 * MaskingLightFlashes.HalfSeconds)));
+                        observer.OnNext(ZapitTriggerLineWrites.LineMessage(lit, MaskingLightFlashes.On(half)));
+                    }
+                }, observer.OnError);
+            }, observer.OnError);
+            return new CompositeDisposable(wired, set, started, flashes);
+        });
+    }
+}
+
+/// <summary>
+/// The masking light's flashes at a check of the Zapit camera on a rig with a ZapitTrigger line (Pip, 30 Dec 2026):
+/// after DelaySeconds, once the projector's part (3.2 s) has ended, as the light could reach the photodiode and the
+/// projector's pattern the camera, Count flashes of HalfSeconds, with HalfSeconds dark before, between and after them.
+/// </summary>
+public static class MaskingLightFlashes
+{
+    public const string Camera = "Camera-Zapit";
+    public const double DelaySeconds = 5;
+    public const double HalfSeconds = 0.6;
+    public const int Count = 5;
+    public const int HalfCount = 2 * Count + 1;
+
+    public static bool At(CheckStarted check, DigitalOutputs line)
+    {
+        return line != DigitalOutputs.None && check != null && check.Devices != null && check.Devices.Contains(Camera);
+    }
+
+    /// <summary>Lit in the halves between two dark ones: 1, 3, 5...</summary>
+    public static bool On(long half)
+    {
+        return half % 2 == 1 && half < HalfCount;
+    }
+
+    /// <summary>Each half's index as it starts, the last of them dark.</summary>
+    public static IObservable<long> Halves()
+    {
+        return Observable.Timer(TimeSpan.FromSeconds(DelaySeconds), TimeSpan.FromSeconds(HalfSeconds)).Take(HalfCount);
+    }
+}
+
+/// <summary>
+/// The Zapit camera's brightness while a check flashes the masking light, for its judge (coen_qc_preflight_rig.masking_light),
+/// written whole at the end as FileName (Header: seconds since the flashes began, the half the frame came in, whether
+/// the light was told to be on, the frame's mean grey level), then completes. Completes at once, no file written, at a
+/// check of no Zapit camera or on a rig with no ZapitTrigger line. Bonsai measures.
+/// </summary>
+[Combinator]
+[WorkflowElementCategory(ElementCategory.Combinator)]
+[Description("Writes each Zapit camera frame's mean grey level while the check flashes the masking light (MaskingLightFlashes) to FileName, whole at the end, then completes; at once and with no file where the check flashes none. Inputs: the check, the frames, the line (ZapitTriggerLine).")]
+public class WriteMaskingLight
+{
+    [Description("The file the rows are written to, replaced: the check's MaskingLight.csv.")]
+    public string FileName { get; set; }
+
+    public const string Header = "seconds,half,on,mean";
+
+    public IObservable<int> Process(IObservable<CheckStarted> check, IObservable<IplImage> frames, IObservable<DigitalOutputs> lines)
+    {
+        return check.Take(1).CombineLatest(lines.Take(1).DefaultIfEmpty(), (c, line) => MaskingLightFlashes.At(c, line))
+            .SelectMany(flashes => flashes ? Record(frames) : Observable.Empty<int>());
+    }
+
+    IObservable<int> Record(IObservable<IplImage> frames)
+    {
+        return Observable.Create<int>(observer =>
+        {
+            var gate = new object();
+            var rows = new List<string>();
+            var clock = new System.Diagnostics.Stopwatch();
+            var half = -1L;
+            var halves = MaskingLightFlashes.Halves().Subscribe(h => { lock (gate) { if (h == 0) clock.Start(); half = h; } }, observer.OnError);
+            var taken = frames.Subscribe(frame =>
+            {
+                var mean = CV.Avg(frame).Val0;
+                lock (gate)
+                {
+                    if (half < 0) return;
+                    rows.Add(string.Join(",", clock.Elapsed.TotalSeconds.ToString("F4", Preflight.Invariant), half.ToString(Preflight.Invariant),
+                                         MaskingLightFlashes.On(half) ? "1" : "0", mean.ToString("F4", Preflight.Invariant)));
+                }
+            }, observer.OnError, () => { });
+            var last = TimeSpan.FromSeconds(MaskingLightFlashes.DelaySeconds + MaskingLightFlashes.HalfCount * MaskingLightFlashes.HalfSeconds);
+            var end = Observable.Timer(last).Subscribe(_ =>
+            {
+                string[] all;
+                lock (gate) all = rows.ToArray();
+                try { File.WriteAllLines(FileName, new[] { Header }.Concat(all)); }
+                catch (Exception error) { observer.OnError(error); return; }
+                observer.OnNext(all.Length);
+                observer.OnCompleted();
+            }, observer.OnError);
+            return new CompositeDisposable(halves, taken, end);
         });
     }
 }

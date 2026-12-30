@@ -11,7 +11,9 @@ the overhead camera's view of each tile lit in turn (`<device>.csv`, LedArena-Ma
 LickTouches.csv): the person at the rig touches each spout, and a touch on one must not register on the other (a water
 bridge), the one thing the check asks of a person. Every device rig.yml
 declares must report, and nothing else may: a missing or extra device fails the check, so a workflow that starts the
-wrong branches never passes. A projector is also held to its timing (`projector_timing`: the sync square read back
+wrong branches never passes. The Zapit camera that counts well is
+also held to the masking light (`masking_light`, the check's MaskingLight.csv) on a rig whose wiring lights one. A
+projector is also held to its timing (`projector_timing`: the sync square read back
 through the photodiode, `ProjectorTiming.csv`, and the display mode, `Display.json`), each layer its own line in its
 entry's `timing`: the photodiode seeing the square is what shows the picture reaches the screen. A file missing from
 the folder is not recorded: every file in it is the check's own, so none is held to an age. The verdict of the check
@@ -28,7 +30,7 @@ from pathlib import Path
 
 import yaml
 
-from coen_qc_preflight_rig import led_arena, microphone, projector_timing, speakers, spout_touch
+from coen_qc_preflight_rig import led_arena, masking_light, microphone, projector_timing, speakers, spout_touch
 from coen_qc_preflight_rig.plan import Planned, plan
 from coen_qc_preflight_rig.rig import load
 from coen_rigs.components.video import PylonCamera
@@ -275,6 +277,8 @@ def judge(rig_yml: Path, check: Path, thresholds: Path, rig_name: str, commit: s
             if device.kind == "licketySplit" and not why:  # counted, then touched with no bridge (spout_touch)
                 why, found = spout_touch.verdict(device.name, spouts, touches, limits["lickCrosstalk"]["windowMs"],
                                                  limits["spoutTouch"], [d.name for d in judged])
+            if device.name == masking_light.CAMERA and not why and masking_light.wired(rig):  # the light it sees
+                why, found = masking_light.verdict(check, limits["maskingLight"])
         devices.append({"device": device.name, "ok": not why, "why": why, **found})
     for extra in sorted(set(rows) - {d.name for d in planned}):
         devices.append({"device": extra, "ok": False, "why": "checked, but rig.yml does not declare it"})
