@@ -209,6 +209,7 @@ public class MaskingLightWrites
                 var state = (text ?? string.Empty).Trim();
                 lock (gate)
                 {
+                    if (stopping) return;
                     if (state != "on" && state != "off") Preflight.Drop("MaskingLight", text, "give on or off");
                     else if (line == DigitalOutputs.None) Preflight.Drop("MaskingLight", text, "rig.yml's wiring has no ZapitTrigger");
                     else

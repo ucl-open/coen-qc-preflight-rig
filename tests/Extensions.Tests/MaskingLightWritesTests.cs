@@ -34,6 +34,7 @@ public class MaskingLightWritesTests
             {
                 System.Threading.Thread.Sleep(TimeSpan.FromSeconds(stopAfter));
                 stops.OnNext(new ControlEvent { Kind = ControlEventKind.Stopping });
+                commands.OnNext("on"); // after the stop: never lit again
                 System.Threading.Thread.Sleep(TimeSpan.FromSeconds(2 * MaskingLightFlashes.HalfSeconds));
             }
             commands.OnCompleted();
