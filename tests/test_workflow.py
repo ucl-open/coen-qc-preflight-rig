@@ -513,7 +513,13 @@ def test_the_dome_s_by_hand_commands():
     _, nodes, edges = _group(wf, "MaskingLight")
     names = [n.findtext(W + "Name") for n in nodes]
     (writes,) = [i for i, n in enumerate(nodes) if _combinator(n) == "p1:MaskingLightWrites"]
-    assert {label: names[a] for a, b, label in edges if b == writes if label != "Source1"} == {"Source2": "ZapitTriggerLine", "Source3": "CheckStarted"}
+    assert {label: names[a] for a, b, label in edges if b == writes if label != "Source1"} == {
+        "Source2": "ZapitTriggerLine", "Source3": "CheckStarted", "Source4": None}
+    # ... and the controller's stop, sent as Stopping only because DomePreflight declares a stop delay.
+    (stop,) = [a for a, b, label in edges if b == writes and label == "Source4"]
+    assert _combinator(nodes[stop]) == "orcl:OnStopping" and [names[a] for a, b, _ in edges if b == stop] == ["ControlEvents"]
+    (delay,) = wf.root.iter(lint.CONTROL + "StopDelaySeconds")
+    assert float(delay.text) >= 0.5
     assert nodes[writes].find(W + "Combinator").findtext(P1 + "OnMs") == "60000"
     for name in ("bbox.bonsai", "arena.bonsai"):
         assert "orcl:DeclareControls" not in lint.Workflow(ROOT, name).text

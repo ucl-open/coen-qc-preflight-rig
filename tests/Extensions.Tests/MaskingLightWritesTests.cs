@@ -5,6 +5,7 @@ using System.Linq;
 using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using Bonsai.Harp;
+using CoenRigs.Control;
 using CoenRigs.Devices;
 using Harp.Behavior;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -18,16 +19,24 @@ public class MaskingLightWritesTests
     const string Width = "59:60000";
     const string High = "34:8192";
 
-    static string[] Run(DigitalOutputs line, Action<Subject<string>, Subject<CheckStarted>> send)
+    static string[] Run(DigitalOutputs line, Action<Subject<string>, Subject<CheckStarted>> send, double stopAfter = -1)
     {
+        var stops = new Subject<ControlEvent>();
         var commands = new Subject<string>();
         var checks = new Subject<CheckStarted>();
         var writes = new List<string>();
         var completed = false;
-        using (new MaskingLightWrites().Process(commands, Observable.Return(line), checks)
+        using (new MaskingLightWrites().Process(commands, Observable.Return(line), checks, stops)
             .Subscribe(m => writes.Add(m.Address + ":" + m.GetPayloadUInt16()), () => completed = true))
         {
             send(commands, checks);
+            if (stopAfter >= 0)
+            {
+                System.Threading.Thread.Sleep(TimeSpan.FromSeconds(stopAfter));
+                stops.OnNext(new ControlEvent { Kind = ControlEventKind.Stopping });
+                commands.OnNext("on"); // after the stop: never lit again
+                System.Threading.Thread.Sleep(TimeSpan.FromSeconds(2 * MaskingLightFlashes.HalfSeconds));
+            }
             commands.OnCompleted();
         }
         Assert.IsFalse(completed, "the board's Commands would end with it");
@@ -44,6 +53,21 @@ public class MaskingLightWritesTests
     public void OffLowersTheLine()
     {
         CollectionAssert.AreEqual(new[] { Low, Width, High, Low }, Run(DigitalOutputs.DO3, (c, k) => { c.OnNext("on"); c.OnNext(" off "); }));
+    }
+
+    [TestMethod]
+    public void TheStopPutsALitLightOutAndARigWithoutTheLineWritesNothing()
+    {
+        CollectionAssert.AreEqual(new[] { Low, Width, High, Low }, Run(DigitalOutputs.DO3, (c, k) => c.OnNext("on"), 0));
+        Assert.AreEqual(0, Run(DigitalOutputs.None, (c, k) => { }, 0).Length);
+    }
+
+    [TestMethod]
+    public void TheStopEndsACheckSFlashes()
+    {
+        var writes = Run(DigitalOutputs.DO3, (c, k) => k.OnNext(new CheckStarted { Devices = new[] { "Camera-Zapit" } }),
+            MaskingLightFlashes.DelaySeconds + 1.5 * MaskingLightFlashes.HalfSeconds);
+        CollectionAssert.AreEqual(new[] { "59:1200", Low, High, Low }, writes);
     }
 
     [TestMethod]
