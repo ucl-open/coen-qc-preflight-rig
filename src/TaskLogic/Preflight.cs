@@ -12,6 +12,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using Bonsai;
 using Bonsai.Harp;
+using CoenRigs.Control;
 using CoenRigs.Core;
 using CoenRigs.Devices;
 using CoenRigs.Rigs;
@@ -175,14 +176,15 @@ public class PlaySpeakers
 /// The MaskingLight command's writes to the Behavior board: the masking light is lit by the ZapitTrigger line (DO3; seen
 /// on BLUE-OPTO-2's Zapit camera, 30 Dec 2026). on: the line low, its pulse width OnMs, then high, so the board itself
 /// puts the light out after OnMs whatever happens to this workflow; on again starts the time again. off, or a check
-/// starting while it is on: the line low. At a check of the Zapit camera, the check's flashes (MaskingLightFlashes),
+/// starting while it is on: the line low. The controller's stop on its way (OnStopping): the line low and no more flashes,
+/// as nothing else puts it low before its time is up. At a check of the Zapit camera, the check's flashes (MaskingLightFlashes),
 /// each write's pulse width two halves long, so the board ends one the workflow does not. Nothing here opens the Zapit card, so the line fires no laser. Any other
 /// text, or a rig whose wiring has no ZapitTrigger, is dropped with a stderr line. A task sets the line's width for
 /// itself at Start. Never completes, so the board's Commands never do.
 /// </summary>
 [Combinator]
 [WorkflowElementCategory(ElementCategory.Combinator)]
-[Description("The MaskingLight command's writes to the Behavior board: on raises the ZapitTrigger line for OnMs, timed by the board; off, or a check starting, lowers it; a check of the Zapit camera flashes it (MaskingLightFlashes). Never completes. Inputs: the command (MaskingLight), the line (ZapitTriggerLine), the checks (CheckStarted).")]
+[Description("The MaskingLight command's writes to the Behavior board: on raises the ZapitTrigger line for OnMs, timed by the board; off, a check starting, or the controller's stop, lowers it; a check of the Zapit camera flashes it (MaskingLightFlashes). Never completes. Inputs: the command (MaskingLight), the line (ZapitTriggerLine), the checks (CheckStarted), the stop (OnStopping).")]
 public class MaskingLightWrites
 {
     public MaskingLightWrites()
@@ -193,13 +195,14 @@ public class MaskingLightWrites
     [Description("How long the light stays on, in ms, timed by the board (1 to 65535).")]
     public int OnMs { get; set; }
 
-    public IObservable<HarpMessage> Process(IObservable<string> commands, IObservable<DigitalOutputs> lines, IObservable<CheckStarted> checks)
+    public IObservable<HarpMessage> Process(IObservable<string> commands, IObservable<DigitalOutputs> lines, IObservable<CheckStarted> checks, IObservable<ControlEvent> stops)
     {
         return Observable.Create<HarpMessage>(observer =>
         {
             var gate = new object();
             var line = DigitalOutputs.None;
             var on = false;
+            var stopping = false;
             var wired = lines.Subscribe(l => { lock (gate) line = l; }, observer.OnError, () => { });
             var set = commands.Subscribe(text =>
             {
@@ -233,12 +236,22 @@ public class MaskingLightWrites
                 {
                     lock (gate)
                     {
+                        if (stopping) return;
                         if (half == 0) observer.OnNext(PulseLines.WidthWrite(lit, (int)(2000 * MaskingLightFlashes.HalfSeconds)));
                         observer.OnNext(ZapitTriggerLineWrites.LineMessage(lit, MaskingLightFlashes.On(half)));
                     }
                 }, observer.OnError);
             }, observer.OnError);
-            return new CompositeDisposable(wired, set, started, flashes);
+            var stopped = stops.Subscribe(_ =>
+            {
+                lock (gate)
+                {
+                    stopping = true;
+                    on = false;
+                    if (line != DigitalOutputs.None) observer.OnNext(ZapitTriggerLineWrites.LineMessage(line, false));
+                }
+            }, observer.OnError, () => { });
+            return new CompositeDisposable(wired, set, started, flashes, stopped);
         });
     }
 }

@@ -92,7 +92,7 @@
         <PartKinds>licketySplit,camera,microphone,speakerArray,projector</PartKinds>
       </Expression>
       <Expression xsi:type="Combinator">
-        <Description>The dome's own commands, for driving a device by hand from app-rig-control's Preflight page (plan v9 Stage B, Pip, 14 Dec 2026): SyncSquare (ProjectorTiming), WhiteField (WhiteField) and PlaySpeakers (SpeakerTest). Each is dropped with a stderr line while a check runs (UnlessChecking), so nothing by hand changes what a check measures. The box has none.</Description>
+        <Description>The dome's own commands, for driving a device by hand from app-rig-control's Preflight page (plan v9 Stage B, Pip, 14 Dec 2026): SyncSquare (ProjectorTiming), WhiteField (WhiteField) and PlaySpeakers (SpeakerTest). Each is dropped with a stderr line while a check runs (UnlessChecking), so nothing by hand changes what a check measures. Its 0.5 s stop delay makes the controller send Stopping, which puts the masking light out before the workflow ends. The box has none.</Description>
         <Combinator xsi:type="orcl:DeclareControls">
           <orcl:Piece>DomePreflight</orcl:Piece>
           <orcl:Parameters />
@@ -114,6 +114,7 @@
               <orcl:Description>The masking light, on the ZapitTrigger line: the text is on or off. The board puts it out after 60 s; a check puts it out. No laser fires. Dropped while a check runs, and on a rig with no ZapitTrigger.</orcl:Description>
             </orcl:Command>
           </orcl:Commands>
+          <orcl:StopDelaySeconds>0.5</orcl:StopDelaySeconds>
         </Combinator>
       </Expression>
       <Expression xsi:type="IncludeWorkflow" Path="CoenRigs.Blocks:DomeHardwareTaps.bonsai" />
@@ -416,7 +417,7 @@
       </Expression>
       <Expression xsi:type="GroupWorkflow">
         <Name>MaskingLight</Name>
-        <Description>The masking light on or off by hand (the MaskingLight command, dropped while a check runs, UnlessChecking), on the ZapitTrigger line that lights it: MaskingLightWrites sends the Behavior board the line's writes, and the board puts the light out itself after 60 s. A check starting puts it out, and a check of the Zapit camera flashes it 5 times (MaskingLightTest records what the camera saw). Dropped on a rig whose wiring has no ZapitTrigger. Nothing here opens the Zapit card, so no laser fires.</Description>
+        <Description>The masking light on or off by hand (the MaskingLight command, dropped while a check runs, UnlessChecking), on the ZapitTrigger line that lights it: MaskingLightWrites sends the Behavior board the line's writes, and the board puts the light out itself after 60 s. A check starting puts it out, and so does the controller's stop (OnStopping, in DomePreflight's 0.5 s stop delay); a check of the Zapit camera flashes it 5 times (MaskingLightTest records what the camera saw). Dropped on a rig whose wiring has no ZapitTrigger. Nothing here opens the Zapit card, so no laser fires.</Description>
         <Workflow>
           <Nodes>
             <Expression xsi:type="SubscribeSubject">
@@ -449,6 +450,9 @@
             <Expression xsi:type="MulticastSubject">
               <Name>BehaviorBoard-Main.Commands</Name>
             </Expression>
+            <Expression xsi:type="Combinator">
+              <Combinator xsi:type="orcl:OnStopping" />
+            </Expression>
           </Nodes>
           <Edges>
             <Edge From="0" To="1" Label="Source1" />
@@ -457,6 +461,8 @@
             <Edge From="3" To="6" Label="Source1" />
             <Edge From="4" To="6" Label="Source2" />
             <Edge From="5" To="6" Label="Source3" />
+            <Edge From="0" To="8" Label="Source1" />
+            <Edge From="8" To="6" Label="Source4" />
             <Edge From="6" To="7" Label="Source1" />
           </Edges>
         </Workflow>
