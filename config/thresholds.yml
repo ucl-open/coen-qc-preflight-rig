@@ -4,10 +4,13 @@
 # the fewest on any healthy check of the four domes and BBOX-1, 15 Nov to 31 Dec 2026: behaviour board 5228 (222 checks),
 # timestamp generator 4945 at its 1000 Hz timer (183), stepper driver 1003 (362 counts; BLUE-OPTO-2's two on 15 Nov, 555, are
 # left out and still pass), lick detector its 1 Hz heartbeat, 5 (362).
+# The stepper's count is two 100 Hz streams (encoder, accumulated steps) and the heartbeat: 500 cannot see one stream lost.
+# The timestamp generator's assumes rig.yml's timerFrequency Timer1000Hz, as every rig has it. licketySplit 2.5: 3 heartbeats
+# pass in a window of 5.0 to 6 s (windows run 5.00 to 5.08 s, so 3 would need 4); every healthy count is 5 or more.
 behaviorBoard: { minMessages: 2500 }
 timestampGeneratorGen3: { minMessages: 2500 }
 stepperDriver: { minMessages: 500 }
-licketySplit: { minMessages: 3 }
+licketySplit: { minMessages: 2.5 }
 # lickCrosstalk: a contact on one spout registering on the other spout's detector (a water or electrical bridge), judged
 # over a run's lick files by coen_qc_preflight_rig.lick_crosstalk (`licks`); the check's spoutTouch takes its windowMs.
 # Per direction A to B:

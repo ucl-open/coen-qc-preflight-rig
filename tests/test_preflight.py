@@ -112,6 +112,18 @@ def test_a_slow_camera_fails(tmp_path):
     assert _judge(tmp_path, rows)["devices"][1]["why"] == "40.0 frames/s, 49.0 needed"
 
 
+def test_a_lick_detector_passes_on_3_heartbeats_in_a_real_window_and_fails_on_2():
+    # Its 1 Hz heartbeat: healthy checks count 5 in 5.00 to 5.08 s; 3 is one lost heartbeat below the 4 timing alone can give.
+    limits = yaml.safe_load(THRESHOLDS.read_text(encoding="utf-8"))["licketySplit"]
+
+    def why(n, seconds):
+        return judge.device_verdict(plan.Planned("licketySplit", "main", None), {"messages": (str(n), ""), "seconds": (seconds, "")}, limits, None)
+
+    assert why(5, "5.073") == "" and why(3, "5.002") == "" and why(3, "5.08") == ""
+    assert why(2, "5.002") == "2 messages in 5.002 s, 2.5 needed" and why(1, "5") and why(0, "5")
+    assert why(12, "20") == "" and why(9, "20") == "9 messages in 20 s, 10 needed"
+
+
 def test_bbox_1_s_recorded_slow_counts_fail_and_its_lowest_healthy_one_passes(tmp_path):
     # BBOX-1's checks: 14 Dec 2026's seven failures gave 46.4 to 47.3 frames/s, every other check 49.8 or more.
     for frames, seconds, why in (("234", "5.038", "46.4 frames/s, 49.0 needed"), ("238", "5.027", "47.3 frames/s, 49.0 needed"),
@@ -122,7 +134,7 @@ def test_bbox_1_s_recorded_slow_counts_fail_and_its_lowest_healthy_one_passes(tm
 
 @pytest.mark.parametrize("kind, healthy, least", [
     ("behaviorBoard", ("5231", "5.002"), 2500), ("timestampGeneratorGen3", ("5016", "5.017"), 2500),
-    ("stepperDriver", ("1009", "5.029"), 500), ("licketySplit", ("5", "5.073"), 3)])
+    ("stepperDriver", ("1009", "5.029"), 500)])
 def test_a_harp_board_is_held_to_about_half_its_fewest_healthy_messages(kind, healthy, least):
     # healthy: that kind's lowest rate on a rig's healthy check, 15 Nov to 31 Dec 2026 (messages, seconds).
     limits = yaml.safe_load(THRESHOLDS.read_text(encoding="utf-8"))[kind]
