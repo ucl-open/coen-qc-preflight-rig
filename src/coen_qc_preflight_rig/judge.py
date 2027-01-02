@@ -54,6 +54,18 @@ def _number(measures: dict, key: str) -> float | None:
         return None
 
 
+MESSAGES_SECONDS = 5  # minMessages is a count over this long (app-rig-control preflight.CHECK_SECONDS)
+
+
+def _messages(measures: dict, least: float) -> str:
+    """A Harp board's count held to `least` in MESSAGES_SECONDS, scaled to the seconds it was counted."""
+    n, seconds = _number(measures, "messages") or 0, _number(measures, "seconds")
+    if not seconds:
+        return f"{n:g} messages, with no seconds to judge them by"
+    need = least * seconds / MESSAGES_SECONDS
+    return "" if n >= need else f"{n:g} messages in {seconds:g} s, {round(need, 2):g} needed"
+
+
 def _trigger_hz(rig: LabRig, camera: str) -> float | None:
     """The frame rate `camera` should run at: the frequency of the board trigger whose wiring line (CameraTrigger, DO0
     or DO1) names it in targets, as CoenRigs.Devices CameraTrigger finds it at Start."""
@@ -205,8 +217,7 @@ def device_verdict(device: Planned, measures: dict | None, limits: dict, rig: La
     if "minBufferFraction" in limits:
         return _microphone(device, measures, limits, check)
     if "minMessages" in limits:
-        n = _number(measures, "messages")
-        return "" if n is not None and n >= limits["minMessages"] else f"{n or 0:g} messages, {limits['minMessages']} needed"
+        return _messages(measures, limits["minMessages"])
     if "minRateFraction" in limits:
         # A camera a CameraTrigger line names runs at that trigger; a PylonCamera no line names runs free at its .pfs's
         # rate, held to its own fraction.

@@ -323,8 +323,8 @@ def test_the_photodiode_line_is_whichever_input_rig_yml_names(tmp_path):
 
 
 def test_the_judge_puts_the_lines_on_the_projector_s_entry_and_fails_it(tmp_path):
-    rows = [(d, "messages", "9", "") for d in ("BehaviorBoard-Main", "TimestampGeneratorGen3-Main", "StepperDriver-A",
-                                                "StepperDriver-B", "LicketySplit-Left", "LicketySplit-Right")] + \
+    rows = [(d, m, v, "") for d in ("BehaviorBoard-Main", "TimestampGeneratorGen3-Main", "StepperDriver-A",
+                                                "StepperDriver-B", "LicketySplit-Left", "LicketySplit-Right") for m, v in (("messages", "5250"), ("seconds", "5"))] + \
            [(d, m, v, "") for d in ("Camera-Face", "Camera-Pupil", "Camera-Body") for m, v in (("frames", "250"), ("seconds", "5"))] + \
            [("Projector", m, v, "") for m, v in (("frames", "1200"), ("seconds", "5"))]
     raw = tmp_path / "raw.csv"

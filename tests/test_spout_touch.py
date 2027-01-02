@@ -138,7 +138,7 @@ def test_the_rows_read_as_the_run_files_read(tmp_path):
 # ---- in the judge's record -----------------------------------------------------------------------------------------
 
 ARENA_ROWS = [(d, m, v, "") for d in ("BehaviorBoard-Main", "TimestampGeneratorGen3-Main", *SPOUTS)
-              for m, v in (("messages", "120"), ("seconds", "5"))] + \
+              for m, v in (("messages", "5250"), ("seconds", "5"))] + \
     [("Camera-Overhead", "frames", "250", ""), ("Camera-Overhead", "seconds", "5", "")]
 
 
