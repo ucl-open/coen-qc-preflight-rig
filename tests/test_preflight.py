@@ -77,8 +77,13 @@ def _raw(check, rows):
     return check
 
 
-GOOD_BBOX = [("BehaviorBoard-Main", "messages", "120", ""), ("BehaviorBoard-Main", "seconds", "5", ""),
+GOOD_BBOX = [("BehaviorBoard-Main", "messages", "5250", ""), ("BehaviorBoard-Main", "seconds", "5", ""),
             ("Camera-Overhead", "frames", "250", ""), ("Camera-Overhead", "seconds", "5", "")]
+
+
+def _boards(names):
+    """Harp boards that count well over the check's 5 s."""
+    return [(d, m, v, "") for d in names for m, v in (("messages", "5250"), ("seconds", "5"))]
 
 
 def _judge(tmp_path, rows):
@@ -107,6 +112,33 @@ def test_a_slow_camera_fails(tmp_path):
     assert _judge(tmp_path, rows)["devices"][1]["why"] == "40.0 frames/s, 49.0 needed"
 
 
+def test_bbox_1_s_recorded_slow_counts_fail_and_its_lowest_healthy_one_passes(tmp_path):
+    # BBOX-1's checks: 14 Dec 2026's seven failures gave 46.4 to 47.3 frames/s, every other check 49.8 or more.
+    for frames, seconds, why in (("234", "5.038", "46.4 frames/s, 49.0 needed"), ("238", "5.027", "47.3 frames/s, 49.0 needed"),
+                                 ("250", "5.016", "")):
+        rows = GOOD_BBOX[:2] + [("Camera-Overhead", "frames", frames, ""), ("Camera-Overhead", "seconds", seconds, "")]
+        assert _judge(tmp_path, rows)["devices"][1]["why"] == why
+
+
+@pytest.mark.parametrize("kind, healthy, least", [
+    ("behaviorBoard", ("5231", "5.002"), 2500), ("timestampGeneratorGen3", ("5016", "5.017"), 2500),
+    ("stepperDriver", ("1009", "5.029"), 500), ("licketySplit", ("5", "5.073"), 3)])
+def test_a_harp_board_is_held_to_about_half_its_fewest_healthy_messages(kind, healthy, least):
+    # healthy: that kind's lowest rate on a rig's healthy check, 15 Nov to 31 Dec 2026 (messages, seconds).
+    limits = yaml.safe_load(THRESHOLDS.read_text(encoding="utf-8"))[kind]
+
+    def why(n, seconds="5"):
+        return judge.device_verdict(plan.Planned(kind, "main", None), {"messages": (str(n), ""), "seconds": (seconds, "")}, limits, None)
+
+    assert why(*healthy) == ""
+    assert why(least) == "" and why(least - 1) == f"{least - 1} messages in 5 s, {least} needed"
+    assert why(1) and why(0)  # a nearly dead board, which 1 message had passed
+    # A longer countSeconds needs as many more: the same rate, the same verdict
+    assert why(4 * least, "20") == "" and why(4 * least - 1, "20") == f"{4 * least - 1} messages in 20 s, {4 * least} needed"
+    assert judge.device_verdict(plan.Planned(kind, "main", None), {"messages": (healthy[0], "")}, limits, None).endswith(
+        "messages, with no seconds to judge them by")
+
+
 def test_a_camera_is_judged_by_the_trigger_its_wiring_line_names(tmp_path):
     # A camera on DO1 runs at trigger1Frequency (CoenRigs.Devices CameraTrigger), not the board's trigger0Frequency.
     data = yaml.safe_load((FIXTURES / "BBOX-1.yml").read_text(encoding="utf-8"))
@@ -127,7 +159,7 @@ def test_a_device_rig_yml_does_not_declare_fails(tmp_path):
 
 
 ARENA = ["BehaviorBoard-Main", "TimestampGeneratorGen3-Main", "LicketySplit-Left", "LicketySplit-Right", "Camera-Overhead"]
-GOOD_ARENA = [(d, m, v, "") for d in ARENA[:4] for m, v in (("messages", "120"), ("seconds", "5"))] + \
+GOOD_ARENA = [(d, m, v, "") for d in ARENA[:4] for m, v in (("messages", "5250"), ("seconds", "5"))] + \
              [("Camera-Overhead", "frames", "250", ""), ("Camera-Overhead", "seconds", "5", "")]
 
 
@@ -598,7 +630,7 @@ def _dome(tmp_path, projection=PROJECTED, heard=(True, True, True), mic_rows=MIC
     """GREEN-DOME-1 with its UltraMic, every other device reporting well, the mic's burst and its recording of the
     speakers (`recording`, else `_bursts(heard)`; False for none) in the check's folder: the failed devices' whys, or
     the whole record."""
-    rows = [(d, "messages", "9", "") for d in DOME[:6]] + \
+    rows = _boards(DOME[:6]) + \
            [(d, m, v, "") for d in DOME[6:9] for m, v in (("frames", "250"), ("seconds", "5"))] + \
            list(mic_rows) + [("Projector", m, v, "") for m, v in projection]
     raw = _raw(tmp_path, rows)
@@ -729,7 +761,7 @@ def test_a_side_file_missing_from_the_check_s_folder_fails_its_device(tmp_path):
 
 
 def test_a_rig_with_no_microphone_cannot_hear_its_speakers(tmp_path):
-    rows = [(d, "messages", "9", "") for d in DOME[:6]] + \
+    rows = _boards(DOME[:6]) + \
            [(d, m, v, "") for d in DOME[6:9] for m, v in (("frames", "250"), ("seconds", "5"))] + \
            [("Projector", m, v, "") for m, v in PROJECTED]
     record = judge.judge(FIXTURES / "GREEN-DOME-1.yml", _raw(tmp_path, rows), THRESHOLDS, "GREEN-DOME-1", "abc")
@@ -743,7 +775,7 @@ ZAPIT_PFS = FIXTURES / "calibration" / "Zapit-Experiment.pfs"  # BLUE-OPTO-2's: 
 def _opto(tmp_path, zapit, rig_yml=FIXTURES / "BLUE-OPTO-2.yml"):
     """BLUE-OPTO-2's failed devices but its speakers (heard by a microphone its fixture lacks: their own tests above),
     every other device passing; zapit: Camera-Zapit's (measure, value) rows."""
-    rows = [(d, "messages", "9", "") for d in DOME[:6]] + \
+    rows = _boards(DOME[:6]) + \
            [(d, m, v, "") for d in DOME[6:9] for m, v in (("frames", "250"), ("seconds", "5"))] + \
            [("Camera-Zapit", m, v, "") for m, v in zapit] + \
            [("Projector", m, v, "") for m, v in PROJECTED]
@@ -915,7 +947,9 @@ def test_silence_fails(tmp_path):
 
 def test_too_few_buffers_fail(tmp_path):
     good = FIXTURES / "microphone-exclusive.wav"
-    assert _mic(tmp_path, good, {"buffers": ("48", ""), "seconds": ("5", "")}) == "9.6 buffers/s, 9.8 needed"
+    assert _mic(tmp_path, good, {"buffers": ("50", ""), "seconds": ("5.058", "")}) == ""  # the lowest healthy check, 9.89
+    assert _mic(tmp_path, good, {"buffers": ("48", ""), "seconds": ("5", "")}) == ""
+    assert _mic(tmp_path, good, {"buffers": ("47", ""), "seconds": ("5", "")}) == "9.4 buffers/s, 9.5 needed"
     assert _mic(tmp_path, good, {"error": ("", "in use")}) == "in use"
 
 
@@ -962,7 +996,7 @@ def test_the_floor_is_rounding_noise():
 def _dome_run(folder, rows=None):
     """A full dome check's folder (GREEN-DOME-1 with its UltraMic): raw.csv, the mic's burst, the speakers' recording and
     the projector's timing; and the rig.yml beside it."""
-    rows = rows if rows is not None else [(d, "messages", "9", "") for d in DOME[:6]] + \
+    rows = rows if rows is not None else _boards(DOME[:6]) + \
         [(d, m, v, "") for d in DOME[6:9] for m, v in (("frames", "250"), ("seconds", "5"))] + \
         MIC_ROWS + [("Projector", m, v, "") for m, v in PROJECTED]
     check = _raw(folder, rows)
